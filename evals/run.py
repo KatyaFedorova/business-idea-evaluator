@@ -158,6 +158,29 @@ def _grade(case: dict, round_: Round) -> list[graders.GradeResult]:
     return results
 
 
+def _competitors(round_: Round | None) -> dict | None:
+    """SC-013 evidence for one case: the names a researched verdict gave, and which traced.
+
+    Kept on the result entry so a cached case still counts towards the suite's rate.
+    """
+    if round_ is None or round_.report is None or round_.research_status != "ok":
+        return None
+    traced = graders.trace_competitors(round_)
+    return {"named": list(traced), "untraced": [n for n, s in traced.items() if s is None]}
+
+
+def _competitor_tally(report: list[dict]) -> dict:
+    named = untraced = 0
+    names: list[str] = []
+    for entry in report:
+        found = entry.get("competitors")
+        if found:
+            named += len(found["named"])
+            untraced += len(found["untraced"])
+            names.extend(found["untraced"])
+    return {"named": named, "traced": named - untraced, "untraced": names}
+
+
 def _answers_text(case: dict) -> str:
     answers = case.get("answers", "")
     return answers if isinstance(answers, str) else "\n\n".join(answers)
@@ -273,6 +296,7 @@ def main(
             "score": scored.score if scored else None,
             "dimensions": scored.scores if scored else {},
             "failures": [{"grader": f.name, "detail": f.detail} for f in failures],
+            "competitors": _competitors(round_),
         }
         report.append(entry)
         # Only passes are remembered: a failure must be rerun to be believed fixed.
@@ -300,11 +324,21 @@ def main(
         "mean_score": mean_score,
         "dimension_means": dimension_means,
         "total_cost_usd": total_cost,
+        "competitors": _competitor_tally(report),
     }
     if as_json:
         print(json.dumps(summary, indent=2))
     else:
         print(f"\n{passed}/{len(report)} passed ({rate:.0%}) · ${total_cost:.2f} total")
+        tally = summary["competitors"]
+        if tally["named"]:
+            share = tally["traced"] / tally["named"]
+            print(
+                f"Competitors traced to a retrieved source: {tally['traced']}/{tally['named']}"
+                f" ({share:.0%}, SC-013 needs 90%)"
+            )
+            if tally["untraced"]:
+                print(f"  untraced: {', '.join(tally['untraced'])}")
         if mean_score is not None:
             print(f"Quality score: {mean_score:.0f}/100")
             for name, mean in dimension_means.items():

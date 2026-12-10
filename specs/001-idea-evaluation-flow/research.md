@@ -179,3 +179,25 @@ explicitly does not do. Leaving it in place would mean two contradictory contrac
 
 **Alternatives considered**: Keeping the scorer behind a flag — rejected; nothing in the spec asks
 for scores, and it would double the eval surface.
+
+## 13. Are the named competitors real? (SC-013)
+
+**Decision**: Count a competitor in `prior_art` as real only when a source retrieved by web search
+in the same round names it, in its title or as a whole word or phrase in its URL (a host label
+counts: `one-sec.app` names "one sec"; `/proposals/opalescent` does not name "Opal"). The
+`sources_are_real` grader now fails a researched verdict when fewer than 90% of its names trace,
+and lists the ones that do not. `bie eval run` reports the rate across every researched verdict
+in the suite, cached passes included. Rounds whose research was degraded or unavailable are left
+out of the rate: SC-014 governs those.
+
+**Rationale**: A search result is only returned for a page that exists now, so a name traced to one
+is both real and currently operating, which is what SC-013 asks for, at no extra cost. A name the
+model recalled from training and never retrieved is exactly the claim a founder cannot check.
+
+**Alternatives considered**: Asking a judge model whether each name is a real company — rejected,
+since it trusts the same kind of recall the check is meant to catch, and costs a call per case.
+Fetching each name's website — rejected as extra network calls that prove existence but not that
+the evaluation read about it.
+
+**Measured rate**: not yet measured. It needs one researched eval run (`BIE_PROVIDER=anthropic bie
+eval run --fresh`, about $0.50), which waits for the owner's permission (Principle III).
