@@ -2,22 +2,25 @@
 
 A skeptical early-stage investor in a web page, and a graded LLM eval pipeline that proves it behaves.
 
-You describe a business idea. It asks the questions whose answers would most change its verdict, researches the market with live web search, and only then decides: **PROCEED**, **PROCEED ONLY AFTER TESTING X**, or **DON'T PROCEED**. The verdict comes with the three strongest reasons it works, the three most likely ways it dies, the riskiest assumption, a two-week no-code validation plan with pass/fail numbers, real named competitors, and kill criteria.
+You describe a business idea. It asks the questions whose answers would most change its verdict, researches the market (with live web search when running on Claude), and only then decides: **PROCEED**, **PROCEED ONLY AFTER TESTING X**, or **DON'T PROCEED**. The verdict comes with the three strongest reasons it works, the three most likely ways it dies, the riskiest assumption, a two-week no-code validation plan with pass/fail numbers, real named competitors, and kill criteria.
 
 No scores. No pep talk. About 600 words.
+
+By default it runs on a free open model, `openai/gpt-oss-120b` on Groq. That model has no web search and can't read images or PDFs, so research is off and the verdict says nothing was verified; spreadsheets and text attachments still work. Set `BIE_PROVIDER=anthropic` to run on Claude with live research and full attachment support.
 
 ## At a glance
 
 | | |
 |---|---|
-| Cost of one production evaluation | $1.30 |
-| Cost of the full eval suite | $0.48 |
-| Unit tests | 111 |
-| Contract tests | 40 |
+| Default model | `openai/gpt-oss-120b` on Groq (free) |
+| Cost of one production evaluation | $0 on Groq, $1.30 on Claude |
+| Cost of the full eval suite | $0 on Groq, $0.48 on Claude |
+| Unit tests | 168 |
+| Contract tests | 43 |
 | Live integration tests | 3 |
 | Graded eval cases | 8 |
 | Method | Spec-driven development (GitHub Spec Kit) + strict TDD |
-| Stack | Python 3.11+, FastAPI, Pydantic v2, Typer, Anthropic SDK, plain HTML/CSS/JS, Vercel |
+| Stack | Python 3.11+, FastAPI, Pydantic v2, Typer, Groq (default) or Anthropic SDK, plain HTML/CSS/JS, Vercel |
 
 ## What this project demonstrates
 
@@ -36,18 +39,18 @@ No scores. No pep talk. About 600 words.
            /  \        3 live integration tests
           /----\       real API, opt-in only (pytest -m live)
          /      \
-        /--------\     40 contract tests
+        /--------\     43 contract tests
        /          \    HTTP API, CLI and session-store contracts
       /------------\
-     /              \  111 unit tests
+     /              \  168 unit tests
     /----------------\ schemas, evaluator, budget, pricing, attachments, graders
 ```
 
-`pytest` runs the unit and contract layers with no API key, no network and no spend, so the default suite is free and fast. Tests that cost money are marked `live` and never run by accident.
+`pytest` runs the unit and contract layers (211 tests) with no API key, no network and no spend, so the default suite is free and fast. Tests that cost money are marked `live` and never run by accident.
 
 ### 2. AI evaluation: graded eval suite
 
-Each case runs the real flow and is scored by deterministic graders plus an LLM judge on a cheaper model:
+Each case runs the real flow and is scored by deterministic graders plus an LLM judge. On Groq the same open model runs the evaluator, the evals and the judge; on Claude the judge uses a cheaper model:
 
 | Eval case | What it proves |
 |---|---|
@@ -62,6 +65,8 @@ Each case runs the real flow and is scored by deterministic graders plus an LLM 
 
 ## Cost engineering
 
+On the default Groq provider the model is free. The figures below are for `BIE_PROVIDER=anthropic`, where the cost controls matter most.
+
 | Run | Cost |
 |---|---|
 | One production evaluation (questions + researched verdict) | $1.30 |
@@ -73,7 +78,7 @@ How the cost stays predictable:
 - **Ceilings enforced up front.** A token-count projection runs before each call. Limits: $1.50 per round, $5.00 per session and a daily site-wide brake, all configurable.
 - **Cheap evals by design.** The eval suite runs on a smaller model with fewer searches, so a full run costs about a third of one production evaluation. `--production` switches to real settings for pre-release checks.
 - **No paying twice for a failure.** `BIE_RECORD` saves a live reply and `BIE_REPLAY` replays it with zero API calls, so debugging is free.
-- **Failed calls still count.** Replies that fail validation are billed by Anthropic, so they go on the spend ledger too.
+- **Failed calls still count.** Replies that fail validation are billed by the provider, so they go on the spend ledger too.
 - **Evals never run automatically.** Not in CI, not on commit. They run only when a change could alter model behavior.
 
 ## How it was built: Spec Kit + TDD
@@ -97,8 +102,9 @@ The full artifact trail is in `specs/001-idea-evaluation-flow/`: spec, research,
 ## Features
 
 - Two-step interrogation: questions first; a verdict in round one fails schema validation and never reaches the user
-- Live market research through web search, capped per round
-- Attachments: images, PDFs, XLSX/CSV and text as evidence
+- Two providers behind one setting: Groq's free `gpt-oss-120b` by default, Claude with `BIE_PROVIDER=anthropic`
+- Live market research through web search, capped per round (Claude only)
+- Attachments: XLSX/CSV and text as evidence on any provider; images and PDFs on Claude only
 - Privacy by design: the server stores nothing; the session lives in the browser (IndexedDB)
 - Same core, two interfaces: web app (FastAPI) and CLI (Typer) share one code path, so they can't drift apart
 - Versioned prompts selected by config
@@ -128,7 +134,7 @@ Deployment on Vercel's free tier is covered in `DEPLOY.md`.
 ## Project layout
 
 ```
-src/bie/     schemas, prompt, evaluator, budget, pricing, attachments, API, CLI
+src/bie/     schemas, prompt, evaluator, budget, pricing, attachments, providers (Groq, Claude), API, CLI
 web/         static two-pane UI, no build step, no framework
 evals/       8 graded cases, structural graders, LLM judge, runner
 tests/       unit / contract / live integration
