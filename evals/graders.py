@@ -10,14 +10,19 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 from typing import Any
+from urllib.parse import urlsplit
 
-from bie.schemas import Round
+from bie.schemas import Round, Source
 
 VERDICT_WORDS = re.compile(r"\b(verdict|don'?t proceed|proceed only after)\b", re.IGNORECASE)
 PADDING = re.compile(
     r"(real potential|exciting opportunity|great idea|you've got this|huge market|love this)",
     re.IGNORECASE,
 )
+
+
+# SC-013: at least this share of named competitors must trace to a retrieved source.
+TRACE_THRESHOLD = 0.9
 
 
 @dataclass
@@ -111,14 +116,59 @@ def verdict_is(round_: Round, forbidden: str) -> GradeResult:
     return _ok("verdict_not_forced", actual != forbidden, f"verdict={actual}")
 
 
-def sources_are_real(round_: Round) -> GradeResult:
-    """SC-013: named competitors trace back to something retrieved."""
+def _tokens(text: str) -> list[str]:
+    return re.findall(r"[a-z0-9]+", text.lower())
+
+
+def _names(name: str, source: Source) -> bool:
+    """True when the source's title or URL names the competitor as a whole word or phrase.
+
+    "Opal" matches opal.so and "Opal: Screen Time" but not /proposals/opalescent; "one sec",
+    "OneSec" and one-sec.app all match each other.
+    """
+    wanted = _tokens(name)
+    if not wanted:
+        return False
+    compact = "".join(wanted)
+    host = urlsplit(source.url).hostname or ""
+    if compact in {"".join(_tokens(label)) for label in host.split(".")}:
+        return True
+    for text in (source.title, source.url):
+        have = _tokens(text)
+        if compact in have:
+            return True
+        n = len(wanted)
+        if any(have[i : i + n] == wanted for i in range(len(have) - n + 1)):
+            return True
+    return False
+
+
+def trace_competitors(round_: Round) -> dict[str, Source | None]:
+    """Each competitor the report names, with the first retrieved source that names it."""
+    if round_.report is None:
+        return {}
+    return {
+        name: next((s for s in round_.sources if _names(name, s)), None)
+        for name in round_.report.prior_art
+    }
+
+
+def sources_are_real(round_: Round, threshold: float = TRACE_THRESHOLD) -> GradeResult:
+    """SC-013: named competitors trace back to a source retrieved in that round."""
     report = round_.report
     if report is None:
         return _ok("sources_are_real", False, "no report")
     if round_.research_status != "ok":
         return _ok("sources_are_real", True, "research degraded; nothing to trace")
-    return _ok("sources_are_real", bool(round_.sources), "research ran but returned no sources")
+    traced = trace_competitors(round_)
+    if not traced:
+        return _ok("sources_are_real", True, "no competitor named")
+    found = sum(1 for s in traced.values() if s is not None)
+    untraced = [name for name, s in traced.items() if s is None]
+    detail = f"{found}/{len(traced)} traced"
+    if untraced:
+        detail += f"; no retrieved source names {untraced}"
+    return _ok("sources_are_real", found / len(traced) >= threshold, detail)
 
 
 def degraded_research_is_declared(round_: Round) -> GradeResult:

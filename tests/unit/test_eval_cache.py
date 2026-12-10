@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from bie.config import Settings
-from bie.schemas import FounderMessage, QuestionSet, Round, VerdictReport
+from bie.schemas import FounderMessage, QuestionSet, Round, Source, VerdictReport
 from evals import cache, run
 
 
@@ -138,6 +139,34 @@ def test_a_failing_case_is_always_rerun(tmp_path, monkeypatch, valid_verdict):
     assert run.main(cases_dir=cases_dir, use_rubric=False) == 1
     assert run.main(cases_dir=cases_dir, use_rubric=False) == 1
     assert ran == ["one", "one"]
+
+
+def test_the_report_tallies_named_competitors_across_cases(
+    tmp_path, monkeypatch, valid_verdict, capsys
+):
+    """SC-013 is measured over every verdict the suite produced, cached ones included."""
+    _suite(tmp_path, monkeypatch, valid_verdict)
+    valid_verdict["prior_art"] = ["Opal", "Freedom"]
+    report = VerdictReport.model_validate(valid_verdict)
+    sourced = Round(
+        index=1,
+        kind="verdict",
+        report=report,
+        research_status="ok",
+        sources=[Source(url="https://www.opal.so/", title="Opal")],
+    )
+    monkeypatch.setattr(run, "_run_case", lambda *a, **k: (sourced, 0.1))
+    cases_dir = str(tmp_path / "cases")
+
+    run.main(cases_dir=cases_dir, use_rubric=False, as_json=True)
+    first = json.loads(capsys.readouterr().out)
+    assert first["competitors"] == {"named": 2, "traced": 1, "untraced": ["Freedom"]}
+
+    # The second run is served from the cache and still counts the same names.
+    run.main(cases_dir=cases_dir, use_rubric=False, as_json=True)
+    second = json.loads(capsys.readouterr().out)
+    assert second["cases"][0].get("cached")
+    assert second["competitors"] == first["competitors"]
 
 
 def test_case_filter(tmp_path, monkeypatch, valid_verdict):
