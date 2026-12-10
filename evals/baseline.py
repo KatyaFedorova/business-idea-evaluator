@@ -19,6 +19,14 @@ BASELINE_PATH = Path(__file__).parent / "baseline.json"
 REGRESSION_POINTS = 10.0
 
 
+def _case_entry(case: dict) -> dict:
+    """Score and dimensions, plus why it failed: a failure with no reason costs a rerun."""
+    entry = {"passed": case["passed"], "score": case["score"], "dimensions": case["dimensions"]}
+    if not case["passed"] and case.get("failures"):
+        entry["failures"] = case["failures"]
+    return entry
+
+
 def save(summary: dict, settings: Settings, path: Path | None = None) -> None:
     path = path or BASELINE_PATH
     baseline = {
@@ -30,10 +38,7 @@ def save(summary: dict, settings: Settings, path: Path | None = None) -> None:
         "pass_rate": summary["pass_rate"],
         "mean_score": summary["mean_score"],
         "dimension_means": summary["dimension_means"],
-        "cases": {
-            c["case"]: {"passed": c["passed"], "score": c["score"], "dimensions": c["dimensions"]}
-            for c in summary["cases"]
-        },
+        "cases": {c["case"]: _case_entry(c) for c in summary["cases"]},
     }
     path.write_text(json.dumps(baseline, indent=2, sort_keys=True) + "\n")
 

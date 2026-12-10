@@ -121,8 +121,7 @@ def _transcript(
     ]
 
     for round_ in rounds:
-        if round_.questions is not None:
-            messages.append({"role": "assistant", "content": render_questions(round_.questions)})
+        # A re-ask round's submission is the answer that caused the re-ask: it comes first.
         if round_.kind != "questions" and round_.submission:
             messages.append(
                 {
@@ -130,6 +129,8 @@ def _transcript(
                     "content": _founder_turn("ANSWER", round_.submission, attachments),
                 }
             )
+        if round_.questions is not None:
+            messages.append({"role": "assistant", "content": render_questions(round_.questions)})
     messages.append({"role": "user", "content": _founder_turn("ANSWER", answers, attachments)})
     return messages
 

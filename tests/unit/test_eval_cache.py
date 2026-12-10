@@ -179,3 +179,30 @@ def test_baseline_catches_a_newly_failing_case_and_a_big_drop(tmp_path):
 
     steady = {**before, "cases": [{**c, "score": c["score"] - 5} for c in before["cases"]]}
     assert not baseline.compare(steady, saved, settings).regressions  # noise, not change
+
+
+def test_baseline_keeps_why_a_case_failed(tmp_path):
+    """A failed case with no score must say why, or the next person has to pay to find out."""
+    from evals import baseline
+
+    summary = {
+        "cases": [
+            {"case": "ok", "passed": True, "score": 90.0, "dimensions": {}, "failures": []},
+            {
+                "case": "broke",
+                "passed": False,
+                "score": None,
+                "dimensions": {},
+                "failures": [{"grader": "run", "detail": "rate limited [rate_limited]"}],
+            },
+        ],
+        "pass_rate": 0.5,
+        "mean_score": 90.0,
+        "dimension_means": {},
+    }
+    baseline.save(summary, Settings(), path=tmp_path / "b.json")
+    saved = baseline.load(tmp_path / "b.json")
+    assert saved["cases"]["broke"]["failures"] == [
+        {"grader": "run", "detail": "rate limited [rate_limited]"}
+    ]
+    assert "failures" not in saved["cases"]["ok"]
