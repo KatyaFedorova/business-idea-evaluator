@@ -181,3 +181,25 @@ def test_attachment_defaults():
     a = Attachment(id="1", filename="a.png", kind="image", size_bytes=10, file_id="file_x")
     assert a.readable is True
     assert a.error is None
+
+
+# --- FinalDecision ---------------------------------------------------------- #
+def test_the_final_schema_offers_no_reask_slot():
+    """The open model reads the schema as text. Seeing a `reask` field on the last round,
+    gpt-oss filled it and left the report empty ("decision is verdict but no report was
+    given"), which failed the attachment_grounding eval with no score. The final round's
+    schema must not offer a re-ask at all, and must require the report.
+    """
+    from bie.schemas import FinalDecision
+
+    schema = FinalDecision.model_json_schema()
+    assert "reask" not in schema["properties"]
+    assert "report" in schema["required"]
+
+
+def test_the_final_decision_still_validates_a_verdict(valid_verdict):
+    from bie.schemas import FinalDecision
+
+    decision = FinalDecision.model_validate({"decision": "verdict", "report": valid_verdict})
+    assert decision.report is not None
+    assert decision.reask is None
