@@ -83,3 +83,21 @@ def test_a_revised_idea_is_what_gets_evaluated(fake_anthropic, valid_question_se
     opening = text_of(client.messages.calls[-1]["messages"][0]["content"])
     assert REVISED in opening
     assert "subscription" not in opening.split("[/IDEA]")[0]
+
+
+def test_a_reask_follows_the_answer_that_caused_it(
+    fake_anthropic, valid_question_set, valid_verdict
+):
+    """The transcript is a conversation: user, assistant, user, assistant, user.
+
+    A re-ask round's submission is the answer that prompted the re-ask, so it is
+    replayed before the re-ask, not after it.
+    """
+    client = fake_anthropic(
+        json.dumps({"decision": "verdict", "reask": None, "report": valid_verdict})
+    )
+    _call(client, question_set=valid_question_set)
+    messages = client.messages.calls[-1]["messages"]
+    assert [m["role"] for m in messages] == ["user", "assistant", "user", "assistant", "user"]
+    assert "everyone in an office" in text_of(messages[2]["content"])
+    assert "too vague" in text_of(messages[3]["content"])

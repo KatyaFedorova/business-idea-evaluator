@@ -71,7 +71,7 @@ body {
 .blink { animation: blink 1s steps(2, start) infinite; color: var(--pink); }
 @keyframes blink { to { visibility: hidden; } }
 
-.hot, .new {
+.new {
   font-family: Verdana, sans-serif;
   font-size: 9px;
   color: var(--yellow);
@@ -230,7 +230,7 @@ hr.fancy {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .marquee span, .blink, .hot, .new { animation: none; }
+  .marquee span, .blink, .new { animation: none; }
 }
 
 /* the marquee is now the hire-me banner, so its links need to read at a glance */

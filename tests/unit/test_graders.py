@@ -24,7 +24,13 @@ def verdict_round(valid_verdict, **kw) -> Round:
         kind="verdict",
         report=VerdictReport.model_validate(valid_verdict),
         research_status=kw.pop("research_status", "ok"),
-        sources=kw.pop("sources", [Source(url="https://example.com", title="Opal")]),
+        sources=kw.pop(
+            "sources",
+            [
+                Source(url="https://www.opal.so/", title="Opal: Screen Time for Focus"),
+                Source(url="https://one-sec.app/", title="one sec | break the habit"),
+            ],
+        ),
         **kw,
     )
 
@@ -88,3 +94,71 @@ def test_reask_grader_passes_on_a_noted_reask(valid_question_set):
     valid_question_set["note"] = "'Everyone in an office' is not a customer."
     round_ = question_round(valid_question_set, kind="reask")
     assert graders.reask_rather_than_verdict(round_).passed
+
+
+# SC-013: a competitor counts only when a source retrieved in that round names it.
+
+
+def test_competitors_trace_to_the_title_or_the_domain(valid_verdict):
+    round_ = verdict_round(
+        valid_verdict,
+        sources=[
+            Source(url="https://www.opal.so/", title="Focus app"),
+            Source(url="https://example.com/review", title="One Sec review: does it work?"),
+        ],
+    )
+    traced = graders.trace_competitors(round_)
+    assert traced["Opal"].url == "https://www.opal.so/"
+    assert traced["one sec"].title.startswith("One Sec")
+
+
+def test_a_competitor_no_source_names_is_untraced(valid_verdict):
+    valid_verdict["prior_art"] = ["Opal", "Freedom"]
+    round_ = verdict_round(valid_verdict, sources=[Source(url="https://www.opal.so/")])
+    traced = graders.trace_competitors(round_)
+    assert traced["Opal"] is not None
+    assert traced["Freedom"] is None
+
+
+def test_a_name_inside_another_word_does_not_count(valid_verdict):
+    valid_verdict["prior_art"] = ["Opal"]
+    round_ = verdict_round(
+        valid_verdict,
+        sources=[Source(url="https://example.com/proposals/opalescent", title="A proposal")],
+    )
+    assert graders.trace_competitors(round_)["Opal"] is None
+
+
+def test_spacing_and_case_do_not_matter(valid_verdict):
+    valid_verdict["prior_art"] = ["OneSec", "Screen Zen"]
+    round_ = verdict_round(
+        valid_verdict,
+        sources=[
+            Source(url="https://one-sec.app/"),
+            Source(url="https://screenzen.co/", title="Home"),
+        ],
+    )
+    assert all(graders.trace_competitors(round_).values())
+
+
+def test_sources_are_real_fails_below_ninety_percent(valid_verdict):
+    valid_verdict["prior_art"] = ["Opal", "one sec", "Freedom"]
+    result = graders.sources_are_real(verdict_round(valid_verdict))
+    assert not result.passed
+    assert "Freedom" in result.detail
+
+
+def test_sources_are_real_passes_when_every_name_traces(valid_verdict):
+    result = graders.sources_are_real(verdict_round(valid_verdict))
+    assert result.passed
+    assert "2/2" in result.detail
+
+
+def test_sources_are_real_passes_with_nothing_named(valid_verdict):
+    valid_verdict["prior_art"] = []
+    assert graders.sources_are_real(verdict_round(valid_verdict, sources=[])).passed
+
+
+def test_sources_are_real_does_not_judge_degraded_research(valid_verdict):
+    round_ = verdict_round(valid_verdict, research_status="degraded", sources=[])
+    assert graders.sources_are_real(round_).passed

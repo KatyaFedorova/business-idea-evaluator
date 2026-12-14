@@ -206,14 +206,21 @@ class RoundDecision(BaseModel):
         return self
 
 
-class FinalDecision(RoundDecision):
+class FinalDecision(BaseModel):
     """The last round a session allows: a verdict is the only shape that validates.
 
     Telling the model it must decide is not enough on every model -- an open model kept
-    re-asking past the limit -- so the schema makes a re-ask impossible here.
+    re-asking past the limit -- so the schema makes a re-ask impossible here. It offers
+    no `reask` field at all: shown one, gpt-oss filled it and left the report empty.
     """
 
     decision: Literal["verdict"]
+    report: VerdictReport
+
+    @property
+    def reask(self) -> None:
+        """Read like a RoundDecision by the evaluator; the final round never re-asks."""
+        return None
 
 
 class Source(BaseModel):

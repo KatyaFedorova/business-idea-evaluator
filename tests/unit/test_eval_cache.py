@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from bie.config import Settings
-from bie.schemas import FounderMessage, QuestionSet, Round, VerdictReport
+from bie.schemas import FounderMessage, QuestionSet, Round, Source, VerdictReport
 from evals import cache, run
 
 
@@ -140,6 +141,34 @@ def test_a_failing_case_is_always_rerun(tmp_path, monkeypatch, valid_verdict):
     assert ran == ["one", "one"]
 
 
+def test_the_report_tallies_named_competitors_across_cases(
+    tmp_path, monkeypatch, valid_verdict, capsys
+):
+    """SC-013 is measured over every verdict the suite produced, cached ones included."""
+    _suite(tmp_path, monkeypatch, valid_verdict)
+    valid_verdict["prior_art"] = ["Opal", "Freedom"]
+    report = VerdictReport.model_validate(valid_verdict)
+    sourced = Round(
+        index=1,
+        kind="verdict",
+        report=report,
+        research_status="ok",
+        sources=[Source(url="https://www.opal.so/", title="Opal")],
+    )
+    monkeypatch.setattr(run, "_run_case", lambda *a, **k: (sourced, 0.1))
+    cases_dir = str(tmp_path / "cases")
+
+    run.main(cases_dir=cases_dir, use_rubric=False, as_json=True)
+    first = json.loads(capsys.readouterr().out)
+    assert first["competitors"] == {"named": 2, "traced": 1, "untraced": ["Freedom"]}
+
+    # The second run is served from the cache and still counts the same names.
+    run.main(cases_dir=cases_dir, use_rubric=False, as_json=True)
+    second = json.loads(capsys.readouterr().out)
+    assert second["cases"][0].get("cached")
+    assert second["competitors"] == first["competitors"]
+
+
 def test_case_filter(tmp_path, monkeypatch, valid_verdict):
     ran = _suite(tmp_path, monkeypatch, valid_verdict)
     cases_dir = str(tmp_path / "cases")
@@ -193,3 +222,30 @@ def test_a_new_prompt_version_invalidates_cached_results(fake_langfuse, case_fil
     fake_langfuse.prompts["evaluator/system"] = "version 8 of the prompt"
     assert cache.case_key(case_file, [], settings, rubric=True) != case_before
     assert cache.round_one_key("idea", settings) != round_before
+
+
+def test_baseline_keeps_why_a_case_failed(tmp_path):
+    """A failed case with no score must say why, or the next person has to pay to find out."""
+    from evals import baseline
+
+    summary = {
+        "cases": [
+            {"case": "ok", "passed": True, "score": 90.0, "dimensions": {}, "failures": []},
+            {
+                "case": "broke",
+                "passed": False,
+                "score": None,
+                "dimensions": {},
+                "failures": [{"grader": "run", "detail": "rate limited [rate_limited]"}],
+            },
+        ],
+        "pass_rate": 0.5,
+        "mean_score": 90.0,
+        "dimension_means": {},
+    }
+    baseline.save(summary, Settings(), path=tmp_path / "b.json")
+    saved = baseline.load(tmp_path / "b.json")
+    assert saved["cases"]["broke"]["failures"] == [
+        {"grader": "run", "detail": "rate limited [rate_limited]"}
+    ]
+    assert "failures" not in saved["cases"]["ok"]
