@@ -159,3 +159,17 @@ def test_token_projection_needs_no_endpoint():
         model="m", system="x" * 400, messages=[{"role": "user", "content": "y" * 400}]
     )
     assert counted.input_tokens == 200
+
+
+def test_reasoning_comes_back_as_a_thinking_block(posted, valid_question_set):
+    _, queue = posted
+    reply = chat_reply(json.dumps(valid_question_set))
+    reply["choices"][0]["message"]["reasoning"] = "Who pays first?"
+    queue.append(reply)
+    with build_client().messages.stream(
+        model="m", max_tokens=10, system="s", messages=[], output_format=QuestionSet
+    ) as stream:
+        message = stream.get_final_message()
+    assert message.content[0].type == "thinking"
+    assert message.content[0].thinking == "Who pays first?"
+    assert message.content[-1].type == "text"

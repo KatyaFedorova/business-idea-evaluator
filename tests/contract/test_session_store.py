@@ -58,6 +58,7 @@ out.payloadRounds = payload.rounds.length;
 out.payloadSpent = payload.spent;
 out.payloadIdea = payload.idea;
 out.payloadKeys = Object.keys(payload).sort();
+out.payloadSession = payload.session_id;
 
 console.log(JSON.stringify(out));
 """
@@ -107,4 +108,7 @@ def test_the_verdict_payload_is_what_the_api_expects(result):
     assert result["payloadRounds"] == 3
     assert result["payloadSpent"] == pytest.approx(0.60)
     assert result["payloadIdea"] == "a revised idea"
-    assert result["payloadKeys"] == ["answers", "attachments", "idea", "rounds", "spent"]
+    assert result["payloadKeys"] == [
+        "answers", "attachments", "idea", "rounds", "session_id", "spent"
+    ]
+    assert result["payloadSession"].startswith("s_")

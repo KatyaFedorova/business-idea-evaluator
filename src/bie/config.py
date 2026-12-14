@@ -60,6 +60,14 @@ class Settings:
     )
     verdict_effort: str = field(default_factory=lambda: os.getenv("BIE_VERDICT_EFFORT", "high"))
     prompt_version: str = field(default_factory=lambda: os.getenv("BIE_PROMPT_VERSION", "v3"))
+    # Which Langfuse prompt version the app runs. The eval suite runs eval_prompt_label, so
+    # a new version is proven under "staging" before "production" is moved to it.
+    prompt_label: str = field(
+        default_factory=lambda: os.getenv("BIE_PROMPT_LABEL", "production")
+    )
+    eval_prompt_label: str = field(
+        default_factory=lambda: os.getenv("BIE_EVAL_PROMPT_LABEL", "staging")
+    )
     max_tokens: int = field(default_factory=lambda: _int("BIE_MAX_TOKENS", 8000))
     concurrency: int = field(default_factory=lambda: _int("BIE_CONCURRENCY", 4))
 
@@ -133,6 +141,11 @@ class Settings:
     @property
     def max_attachment_bytes(self) -> int:
         return self.max_attachment_mb * 1024 * 1024
+
+    @property
+    def langfuse_enabled(self) -> bool:
+        """Tracing and managed prompts are on only when both Langfuse keys are present."""
+        return bool(os.getenv("LANGFUSE_PUBLIC_KEY") and os.getenv("LANGFUSE_SECRET_KEY"))
 
     @property
     def has_api_key(self) -> bool:

@@ -1,0 +1,1 @@
+OPERATOR INSTRUCTION: You are in STEP 1. Ask the numbered questions and nothing else. Do not evaluate the idea, do not give a verdict, do not hint at one. Fill the given schema, choosing the topic that best matches each question.

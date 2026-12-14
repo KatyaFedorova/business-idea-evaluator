@@ -274,6 +274,7 @@ async function start() {
     const payload = await post("/api/questions", {
       idea,
       attachments: session.attachments,
+      session_id: session.id,
     });
     const round = roundFrom(payload, 0, [
       { text: idea, attachment_ids: session.attachments.map((a) => a.id) },

@@ -111,3 +111,21 @@ def test_question_rounds_get_question_dimensions_only(fake_anthropic, valid_ques
     assert set(result.scores) == {d.id for d in dims}
     assert "validation_plan_quality" not in client.messages.calls[0]["system"][1]["text"]
     assert "[ANSWERS]" not in client.messages.calls[0]["messages"][0]["content"]
+
+
+def test_the_judge_prompt_is_managed_and_its_call_is_named(fake_langfuse, fake_anthropic):
+    import json as _json
+
+    from bie.config import Settings
+    from bie.schemas import Round
+    from evals.rubric import load_rubric, score_round
+
+    fake_langfuse.prompts["judge/system"] = "managed judge prompt"
+    rubric = load_rubric()
+    dims = rubric.for_kind("questions")
+    scores = {"scores": [{"dimension": d.id, "evidence": "e", "score": 4} for d in dims]}
+    client = fake_anthropic(_json.dumps(scores))
+    round_ = Round(index=0, kind="questions")
+    score_round(round_, idea="i", answers="", settings=Settings(), client=client, rubric=rubric)
+    [gen] = fake_langfuse.named("score-round")
+    assert gen["input"][0]["content"].startswith("managed judge prompt")

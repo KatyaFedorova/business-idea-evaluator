@@ -85,3 +85,17 @@ def test_zero_searches_means_research_is_off_not_invalid():
 
 def test_attachment_bytes_is_derived():
     assert Settings().max_attachment_bytes == 10 * 1024 * 1024
+
+
+def test_prompt_labels_default_to_production_and_staging():
+    settings = Settings()
+    assert settings.prompt_label == "production"
+    assert settings.eval_prompt_label == "staging"
+
+
+def test_langfuse_is_on_only_with_both_keys(monkeypatch):
+    assert Settings().langfuse_enabled is False
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-x")
+    assert Settings().langfuse_enabled is False
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-x")
+    assert Settings().langfuse_enabled is True

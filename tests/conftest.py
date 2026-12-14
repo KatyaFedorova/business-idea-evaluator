@@ -118,6 +118,112 @@ def claude_provider(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_langfuse(monkeypatch):
+    """No test may send anything to Langfuse, whatever keys .env holds."""
+    for name in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY"):
+        monkeypatch.delenv(name, raising=False)
+
+
+class NotFoundError(Exception):
+    """Named like the Langfuse API's: what get_prompt raises for an unknown prompt."""
+
+
+class FakeObservation:
+    def __init__(self, recorder: FakeLangfuse, **kwargs: Any) -> None:
+        self.kwargs = kwargs
+        self.updates: dict[str, Any] = {}
+        self.ended = False
+        recorder.observations.append(self)
+
+    def update(self, **kwargs: Any) -> Self:
+        self.updates.update(kwargs)
+        return self
+
+    def end(self, **_: Any) -> None:
+        self.ended = True
+
+    def __getitem__(self, key: str) -> Any:
+        return self.updates.get(key, self.kwargs.get(key))
+
+
+class FakeLangfuse:
+    """Records the observations and prompt fetches the app asks Langfuse for."""
+
+    def __init__(self) -> None:
+        self.observations: list[FakeObservation] = []
+        self.propagated: list[dict[str, Any]] = []
+        self.prompts: dict[str, str] = {}
+        self.prompt_requests: list[dict[str, Any]] = []
+        self.created: list[dict[str, Any]] = []
+        self.flushed = 0
+        self.current_observation_id: str | None = None
+
+    def start_as_current_observation(self, **kwargs: Any) -> Any:
+        from contextlib import contextmanager
+
+        @contextmanager
+        def _cm():
+            observation = FakeObservation(self, **kwargs)
+            yield observation
+            observation.end()
+
+        return _cm()
+
+    def start_observation(self, **kwargs: Any) -> FakeObservation:
+        return FakeObservation(self, **kwargs)
+
+    def get_prompt(self, name: str, **kwargs: Any) -> Any:
+        self.prompt_requests.append({"name": name, **kwargs})
+        found = name in self.prompts
+        if not found and kwargs.get("fallback") is None:
+            raise NotFoundError(f"prompt {name} not found")
+        text = self.prompts[name] if found else kwargs["fallback"]
+        return type(
+            "FakePrompt",
+            (),
+            {
+                "name": name,
+                "prompt": text,
+                "version": 7 if found else 0,
+                "is_fallback": not found,
+                "compile": lambda self, **_: self.prompt,
+            },
+        )()
+
+    def create_prompt(self, **kwargs: Any) -> None:
+        self.created.append(kwargs)
+        self.prompts[kwargs["name"]] = kwargs["prompt"]
+
+    def flush(self) -> None:
+        self.flushed += 1
+
+    def named(self, name: str) -> list[FakeObservation]:
+        return [o for o in self.observations if o.kwargs.get("name") == name]
+
+
+@pytest.fixture
+def fake_langfuse(monkeypatch):
+    """Turn tracing on against an in-memory recorder instead of the network."""
+    from contextlib import contextmanager
+
+    from bie import tracing
+
+    recorder = FakeLangfuse()
+    monkeypatch.setenv("LANGFUSE_PUBLIC_KEY", "pk-lf-test")
+    monkeypatch.setenv("LANGFUSE_SECRET_KEY", "sk-lf-test")
+    monkeypatch.setattr(tracing, "_langfuse", lambda: recorder)
+    monkeypatch.setattr(tracing, "_in_trace", lambda: recorder.current_observation_id is not None)
+
+    @contextmanager
+    def _propagate(**kwargs: Any):
+        recorder.propagated.append(kwargs)
+        yield
+
+    monkeypatch.setattr(tracing, "propagate_attributes", _propagate)
+    return recorder
+
+
+@pytest.fixture(autouse=True)
 def isolated_ledger(tmp_path, monkeypatch):
     """No test may touch the real spend ledger in ~/.bie/spend.json."""
     from bie import budget
