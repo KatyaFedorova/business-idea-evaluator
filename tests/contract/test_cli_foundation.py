@@ -21,3 +21,30 @@ def test_overrides_are_documented():
     assert result.exit_code == 0
     for option in ["--model", "--effort", "--prompt-version", "--json"]:
         assert option in result.stdout
+
+
+def test_prompts_commands_need_langfuse():
+    result = runner.invoke(app, ["prompts", "push"])
+    assert result.exit_code == 1
+    assert "LANGFUSE_PUBLIC_KEY" in result.output
+
+
+def test_prompts_push_reports_what_it_sent(fake_langfuse):
+    result = runner.invoke(app, ["prompts", "push"])
+    assert result.exit_code == 0
+    assert "evaluator/system: new version labelled production, staging" in result.output
+
+
+def test_eval_run_langfuse_runs_the_experiment(monkeypatch):
+    from evals import experiment
+
+    seen = {}
+
+    def fake_main(**kwargs):
+        seen.update(kwargs)
+        return 0
+
+    monkeypatch.setattr(experiment, "main", fake_main)
+    result = runner.invoke(app, ["eval", "run", "--langfuse", "--case", "padding"])
+    assert result.exit_code == 0
+    assert seen["only"] == ["padding"]

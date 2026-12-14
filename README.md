@@ -17,7 +17,7 @@ No scores. No pep talk. About 600 words.
 | Live integration tests | 3 |
 | Graded eval cases | 8 |
 | Method | Spec-driven development (GitHub Spec Kit) + strict TDD |
-| Stack | Python 3.11+, FastAPI, Pydantic v2, Typer, Anthropic SDK, plain HTML/CSS/JS, Vercel |
+| Stack | Python 3.11+, FastAPI, Pydantic v2, Typer, Anthropic SDK, Langfuse, plain HTML/CSS/JS, Vercel |
 
 ## What this project demonstrates
 
@@ -103,6 +103,23 @@ The full artifact trail is in `specs/001-idea-evaluation-flow/`: spec, research,
 - Same core, two interfaces: web app (FastAPI) and CLI (Typer) share one code path, so they can't drift apart
 - Versioned prompts selected by config
 
+## Observability, prompts and experiments: Langfuse
+
+Optional. With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set:
+
+- **Traces.** Each round is one trace (`ask-questions`, `evaluate-answers`) and a founder's rounds share a session. Inside, every model call is a generation (`generate-questions`, `generate-decision`, `score-round`) with the model, tokens, the cost `pricing.py` computed, thinking, and the prompt version that produced it. Each web search is a `search-web` tool observation.
+- **Prompts.** Langfuse holds the prompts (`evaluator/system`, `evaluator/step-*`, `evaluator/no-research`, `judge/system`). The app runs the `production` label; the eval suite runs `staging`. A new version reaches founders only when `production` is moved to a version that passed evals. The files in `src/bie/prompts/` are the fallback when Langfuse is off or unreachable.
+- **Experiments.** `evals/cases/*.yaml` sync into the dataset `bie-eval-cases`. `bie eval run --langfuse` runs the suite as an experiment: every grader, rubric dimension, quality score and pass/fail becomes a score, so runs compare side by side.
+
+```bash
+bie prompts push              # edited prompt files -> new versions labelled staging
+bie eval run --langfuse       # prove staging (costs money); then move production in the UI
+bie prompts pull              # production -> fallback files, then commit them
+bie eval sync                 # cases -> dataset only; free
+```
+
+Without keys nothing is sent anywhere, and `pytest` never sends anything either way.
+
 ## Quick start
 
 ```bash
@@ -128,9 +145,9 @@ Deployment on Vercel's free tier is covered in `DEPLOY.md`.
 ## Project layout
 
 ```
-src/bie/     schemas, prompt, evaluator, budget, pricing, attachments, API, CLI
+src/bie/     schemas, prompts, evaluator, budget, pricing, tracing, attachments, API, CLI
 web/         static two-pane UI, no build step, no framework
-evals/       8 graded cases, structural graders, LLM judge, runner
+evals/       8 graded cases, structural graders, LLM judge, runner, Langfuse experiment
 tests/       unit / contract / live integration
 specs/       spec, plan, contracts and tasks this was built from
 .specify/    Spec Kit config and the project constitution

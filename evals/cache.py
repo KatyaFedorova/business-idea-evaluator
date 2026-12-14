@@ -7,7 +7,7 @@ Two caches, both keyed on a hash of everything that could change the answer:
 - results: a case that passed with the same prompt, code, case file, rubric and settings
   is not run again. `--fresh` ignores both.
 
-A change to the prompt, the evaluator, the schemas, the graders or the rubric changes the
+A change to any prompt (a new Langfuse version under the eval label included), the evaluator, the schemas, the graders or the rubric changes the
 key, so nothing stale is ever reused.
 """
 
@@ -47,6 +47,7 @@ def _sources(paths: tuple[str, ...]) -> list[bytes]:
 def _model_settings(settings: Settings) -> tuple:
     return (
         settings.prompt_version,
+        settings.prompt_label,
         settings.model,
         settings.question_effort,
         settings.verdict_effort,
@@ -59,7 +60,7 @@ def _model_settings(settings: Settings) -> tuple:
 def round_one_key(idea: str, settings: Settings) -> str:
     return _hash(
         "round-one",
-        prompts.load(settings.prompt_version),
+        prompts.fingerprint(settings),
         *_sources(EVALUATOR_SOURCES),
         settings.prompt_version,
         settings.model,
@@ -71,7 +72,7 @@ def round_one_key(idea: str, settings: Settings) -> str:
 def case_key(case: dict, attachment_bytes: list[bytes], settings: Settings, rubric: bool) -> str:
     return _hash(
         "case",
-        prompts.load(settings.prompt_version),
+        prompts.fingerprint(settings),
         *_sources(EVALUATOR_SOURCES),
         *_sources(GRADING_SOURCES),
         Path(case["path"]).read_bytes(),

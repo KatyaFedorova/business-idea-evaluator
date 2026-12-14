@@ -3,6 +3,10 @@
 Round one asks questions and must not evaluate. Round two researches and delivers the
 verdict. Everything the founder types, uploads or links to is wrapped in a labelled data
 block, because the prompt treats those blocks as material rather than instructions.
+
+The system prompt and the step instructions come from `bie.prompts`: Langfuse when it is
+configured, the files beside that module when it is not. Each round is one trace, and a
+founder's rounds share the session id the browser sends.
 """
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from typing import Any
 
-from bie import prompts
+from bie import prompts, tracing
 from bie.attachments import content_blocks
 from bie.budget import check_daily, check_round, check_session, project_round_cost
 from bie.claude import build_client, complete, research_tools
@@ -23,34 +27,6 @@ from bie.schemas import (
     QuestionSet,
     Round,
     RoundDecision,
-)
-
-STEP_ONE = (
-    "OPERATOR INSTRUCTION: You are in STEP 1. Ask the numbered questions and nothing else. "
-    "Do not evaluate the idea, do not give a verdict, do not hint at one. Fill the given "
-    "schema, choosing the topic that best matches each question."
-)
-STEP_TWO = (
-    "OPERATOR INSTRUCTION: You are in STEP 2. The founder has answered. Research the market "
-    "before you answer, then fill the given schema. If an answer is vague enough that a verdict "
-    "would rest on your assumption rather than their fact, set decision to reask, say in the "
-    "note exactly what was vague, and ask again. Otherwise set decision to verdict: lead with "
-    "the verdict, label every guess, name real competitors you actually found, point at any "
-    "contradiction between the founder's own answers. LENGTH: the whole report must read as "
-    "bullets and stay under 300 words. One line per reason, per step, per criterion — no "
-    "sentence over 20 words, no preamble, no restating the idea back. Cut rather than run "
-    "long; the schema will reject anything that does not fit. The report has no field for "
-    "research directions or missing data: name existing products in prior_art and put "
-    "anything you would need to check into the validation plan instead."
-)
-NO_RESEARCH_NOTE = (
-    " Research is switched off for this run, so you have no sources: mark every market "
-    "claim as a guess and say plainly in your confidence line that nothing was verified."
-)
-STEP_TWO_FINAL = (
-    " This is past the last round of questions allowed in this session: you must give a verdict "
-    "now, however thin the answers are, and say plainly in your confidence line what is still "
-    "unknown."
 )
 
 
@@ -134,12 +110,17 @@ def _transcript(
     return messages
 
 
+def _prompt_sources(*used: prompts.Prompt) -> dict[str, str]:
+    return {p.name: p.source for p in used}
+
+
 def ask_questions(
     idea: str,
     *,
     attachments: list[Attachment] | None = None,
     settings: Settings | None = None,
     client: Any | None = None,
+    session_id: str | None = None,
 ) -> Round:
     """Round one. Refuses a too-short idea before spending anything."""
     settings = settings or Settings()
@@ -151,35 +132,54 @@ def ask_questions(
         )
     client = client or build_client()
 
-    system = prompts.load(settings.prompt_version)
-    text = "\n\n".join([_block("IDEA", idea.strip()), *_attachment_blocks(attachments)])
-    content = [*content_blocks(attachments), {"type": "text", "text": text}]
-    messages = [{"role": "user", "content": content}]
+    with tracing.round_span(
+        "ask-questions",
+        session_id=session_id,
+        input={"idea": idea.strip(), "attachments": [a.filename for a in attachments]},
+    ) as span:
+        system = prompts.get("evaluator/system", settings)
+        step_one = prompts.get("evaluator/step-one", settings)
+        text = "\n\n".join([_block("IDEA", idea.strip()), *_attachment_blocks(attachments)])
+        content = [*content_blocks(attachments), {"type": "text", "text": text}]
+        messages = [{"role": "user", "content": content}]
 
-    projected = project_round_cost(
-        client, model=settings.model, system=system, messages=messages, settings=settings
-    )
-    check_round(projected, settings)
-    check_daily(projected, settings)
+        projected = project_round_cost(
+            client, model=settings.model, system=system.text, messages=messages, settings=settings
+        )
+        check_round(projected, settings)
+        check_daily(projected, settings)
 
-    reply = complete(
-        client,
-        system=system,
-        instruction=STEP_ONE,
-        messages=messages,
-        schema=QuestionSet,
-        effort=settings.question_effort,
-        settings=settings,
-    )
-    return Round(
-        index=0,
-        kind="questions",
-        submitted_at=datetime.now(UTC),
-        submission=[FounderMessage(text=idea.strip(), attachment_ids=[a.id for a in attachments])],
-        questions=reply.parsed,
-        usage=reply.usage,
-        cost_usd=reply.usage.cost_usd,
-    )
+        reply = complete(
+            client,
+            system=system.text,
+            instruction=step_one.text,
+            messages=messages,
+            schema=QuestionSet,
+            effort=settings.question_effort,
+            settings=settings,
+            name="generate-questions",
+            prompt=system.client,
+        )
+        round_ = Round(
+            index=0,
+            kind="questions",
+            submitted_at=datetime.now(UTC),
+            submission=[
+                FounderMessage(text=idea.strip(), attachment_ids=[a.id for a in attachments])
+            ],
+            questions=reply.parsed,
+            usage=reply.usage,
+            cost_usd=reply.usage.cost_usd,
+        )
+        span.update(
+            output=reply.parsed.model_dump(mode="json"),
+            metadata={
+                "cost_usd": round_.cost_usd,
+                "projected_cost_usd": projected,
+                "prompts": _prompt_sources(system, step_one),
+            },
+        )
+        return round_
 
 
 def evaluate(
@@ -191,55 +191,85 @@ def evaluate(
     settings: Settings | None = None,
     client: Any | None = None,
     spent: float = 0.0,
+    session_id: str | None = None,
 ) -> Round:
     """Round two onwards: research, then the verdict."""
     settings = settings or Settings()
     attachments = attachments or []
     client = client or build_client()
 
-    system = prompts.load(settings.prompt_version)
-    messages = _transcript(idea, rounds, answers, attachments)
-    tools = research_tools(settings) if settings.research_enabled else None
+    with tracing.round_span(
+        "evaluate-answers",
+        session_id=session_id,
+        input={
+            "idea": idea.strip(),
+            "answers": [m.text for m in answers],
+            "attachments": [a.filename for a in attachments],
+        },
+        metadata={"round": len(rounds)},
+    ) as span:
+        system = prompts.get("evaluator/system", settings)
+        messages = _transcript(idea, rounds, answers, attachments)
+        tools = research_tools(settings) if settings.research_enabled else None
 
-    projected = project_round_cost(
-        client,
-        model=settings.model,
-        system=system,
-        messages=messages,
-        settings=settings,
-        tools=tools,
-    )
-    check_round(projected, settings)
-    check_session(spent=spent, projected=projected, settings=settings)
-    check_daily(projected, settings)
+        projected = project_round_cost(
+            client,
+            model=settings.model,
+            system=system.text,
+            messages=messages,
+            settings=settings,
+            tools=tools,
+        )
+        check_round(projected, settings)
+        check_session(spent=spent, projected=projected, settings=settings)
+        check_daily(projected, settings)
 
-    reasks = sum(1 for r in rounds if r.kind == "reask")
-    final = reasks >= settings.max_reasks
-    instruction = STEP_TWO + (STEP_TWO_FINAL if final else "")
-    if not settings.research_enabled:
-        instruction += NO_RESEARCH_NOTE
+        reasks = sum(1 for r in rounds if r.kind == "reask")
+        final = reasks >= settings.max_reasks
+        used = [system, prompts.get("evaluator/step-two", settings)]
+        if final:
+            used.append(prompts.get("evaluator/step-two-final", settings))
+        if not settings.research_enabled:
+            used.append(prompts.get("evaluator/no-research", settings))
+        instruction = " ".join(p.text for p in used[1:])
 
-    reply = complete(
-        client,
-        system=system,
-        instruction=instruction,
-        messages=messages,
-        schema=FinalDecision if final else RoundDecision,
-        effort=settings.verdict_effort,
-        settings=settings,
-        research=settings.research_enabled,
-    )
-    decision: RoundDecision = reply.parsed
-    is_reask = decision.decision == "reask"
-    return Round(
-        index=len(rounds),
-        kind="reask" if is_reask else "verdict",
-        submitted_at=datetime.now(UTC),
-        submission=answers,
-        questions=decision.reask if is_reask else None,
-        report=decision.report,
-        sources=reply.sources,
-        research_status=reply.research_status,
-        usage=reply.usage,
-        cost_usd=reply.usage.cost_usd,
-    )
+        reply = complete(
+            client,
+            system=system.text,
+            instruction=instruction,
+            messages=messages,
+            schema=FinalDecision if final else RoundDecision,
+            effort=settings.verdict_effort,
+            settings=settings,
+            research=settings.research_enabled,
+            name="generate-decision",
+            prompt=system.client,
+        )
+        decision: RoundDecision = reply.parsed
+        is_reask = decision.decision == "reask"
+        round_ = Round(
+            index=len(rounds),
+            kind="reask" if is_reask else "verdict",
+            submitted_at=datetime.now(UTC),
+            submission=answers,
+            questions=decision.reask if is_reask else None,
+            report=decision.report,
+            sources=reply.sources,
+            research_status=reply.research_status,
+            usage=reply.usage,
+            cost_usd=reply.usage.cost_usd,
+        )
+        span.update(
+            output=round_.model_dump(
+                mode="json", include={"kind", "questions", "report", "research_status"}
+            ),
+            metadata={
+                "round": len(rounds),
+                "final": final,
+                "cost_usd": round_.cost_usd,
+                "projected_cost_usd": projected,
+                "sources": [s.url for s in round_.sources],
+                "prompts": _prompt_sources(*used),
+            },
+        )
+        return round_

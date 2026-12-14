@@ -16,6 +16,10 @@ vercel env add GROQ_API_KEY production               # free open model (default 
 vercel env add ANTHROPIC_API_KEY production          # only with BIE_PROVIDER=anthropic
 vercel env add BIE_MAX_ATTACHMENT_MB production      # 4 — Vercel caps request bodies at 4.5 MB
 vercel env add BIE_MAX_COST_PER_DAY_USD production   # 5.00
+vercel env add LANGFUSE_PUBLIC_KEY production        # optional: tracing + managed prompts
+vercel env add LANGFUSE_SECRET_KEY production
+vercel env add LANGFUSE_BASE_URL production          # e.g. https://cloud.langfuse.com
+vercel env add LANGFUSE_TRACING_ENVIRONMENT production  # production
 ```
 
 Everything else falls back to the defaults in `src/bie/config.py`.

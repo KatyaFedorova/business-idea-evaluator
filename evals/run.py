@@ -22,7 +22,7 @@ from bie.errors import BieError
 from bie.evaluator import ask_questions, evaluate
 from bie.schemas import FounderMessage, Round
 from evals import baseline, cache, graders
-from evals.rubric import RubricResult, load_rubric, score_round
+from evals.rubric import Rubric, RubricResult, load_rubric, score_round
 
 CASES_DIR = Path(__file__).parent / "cases"
 
@@ -32,8 +32,12 @@ def eval_settings(production: bool = False) -> Settings:
 
     Sonnet at medium effort with three searches costs roughly a third of a production
     round. Pass production=True for the gate that must hold before a prompt ships.
+
+    The prompts are always the eval label's (staging): the suite exists to prove a prompt
+    version before production is moved to it.
     """
     settings = Settings()
+    settings = replace(settings, prompt_label=settings.eval_prompt_label)
     if production:
         return settings
     return replace(
@@ -158,6 +162,55 @@ def _grade(case: dict, round_: Round) -> list[graders.GradeResult]:
     return results
 
 
+def judge_case(
+    case: dict, round_: Round, settings: Settings, client: Any, rubric: Rubric
+) -> tuple[RubricResult | None, list[graders.GradeResult]]:
+    """The judge's score for one round, and the failures it implies."""
+    try:
+        scored = score_round(
+            round_,
+            idea=case["idea"],
+            answers=_answers_text(case),
+            settings=settings,
+            client=client,
+            rubric=rubric,
+        )
+    except BieError as exc:
+        # A judge failure is not a prompt failure: say so, keep the structural grades.
+        return None, [graders.GradeResult("rubric", False, f"judge failed: {exc.message}")]
+    if scored is None:
+        return None, []
+    failures = [
+        graders.GradeResult(
+            f"rubric:{name}", False, f"{scored.scores[name]}/5: {scored.evidence[name]}"
+        )
+        for name in scored.below_floor
+    ]
+    if scored.missing:
+        failures.append(graders.GradeResult("rubric", False, f"judge skipped {scored.missing}"))
+    return scored, failures
+
+
+def refuse_to_run(settings: Settings) -> int | None:
+    """An exit code when the suite must not run here, or None when it may."""
+    if not settings.has_api_key:
+        key = "GROQ_API_KEY" if settings.provider == "groq" else "ANTHROPIC_API_KEY"
+        print(f"No {key} set; the eval suite needs one.", file=sys.stderr)
+        return 1
+
+    # Principle III: this suite spends real money, so it must not run unattended.
+    # CI sets CI=true; a human at a terminal does not.
+    if os.getenv("CI") and not os.getenv("BIE_EVAL_CONFIRMED"):
+        print(
+            "Refusing to run the eval suite in CI: it spends real money and needs the "
+            "owner's permission for each run (constitution, Principle III). Set "
+            "BIE_EVAL_CONFIRMED=1 to override deliberately.",
+            file=sys.stderr,
+        )
+        return 2
+    return None
+
+
 def _answers_text(case: dict) -> str:
     answers = case.get("answers", "")
     return answers if isinstance(answers, str) else "\n\n".join(answers)
@@ -178,21 +231,8 @@ def main(
     save_baseline: bool = False,
 ) -> int:
     settings = eval_settings(production)
-    if not settings.has_api_key:
-        key = "GROQ_API_KEY" if settings.provider == "groq" else "ANTHROPIC_API_KEY"
-        print(f"No {key} set; the eval suite needs one.", file=sys.stderr)
-        return 1
-
-    # Principle III: this suite spends real money, so it must not run unattended.
-    # CI sets CI=true; a human at a terminal does not.
-    if os.getenv("CI") and not os.getenv("BIE_EVAL_CONFIRMED"):
-        print(
-            "Refusing to run the eval suite in CI: it spends real money and needs the "
-            "owner's permission for each run (constitution, Principle III). Set "
-            "BIE_EVAL_CONFIRMED=1 to override deliberately.",
-            file=sys.stderr,
-        )
-        return 2
+    if (refused := refuse_to_run(settings)) is not None:
+        return refused
 
     if save_baseline and only:
         print("A baseline is the whole suite: drop --case to save one.", file=sys.stderr)
@@ -237,32 +277,10 @@ def main(
             round_, results, cost = None, [], 0.0
             failures = [graders.GradeResult("run", False, detail)]
         if round_ is not None and rubric is not None and case.get("rubric", True):
-            try:
-                scored = score_round(
-                    round_,
-                    idea=case["idea"],
-                    answers=_answers_text(case),
-                    settings=run_settings,
-                    client=client,
-                    rubric=rubric,
-                )
-            except BieError as exc:
-                # A judge failure is not a prompt failure: say so, keep the structural grades.
-                failures.append(
-                    graders.GradeResult("rubric", False, f"judge failed: {exc.message}")
-                )
+            scored, judged = judge_case(case, round_, run_settings, client, rubric)
+            failures += judged
         if scored is not None:
             cost += scored.cost_usd
-            for name in scored.below_floor:
-                failures.append(
-                    graders.GradeResult(
-                        f"rubric:{name}", False, f"{scored.scores[name]}/5: {scored.evidence[name]}"
-                    )
-                )
-            if scored.missing:
-                failures.append(
-                    graders.GradeResult("rubric", False, f"judge skipped {scored.missing}")
-                )
             for name, value in scored.scores.items():
                 dimension_scores.setdefault(name, []).append(value)
         total_cost += cost

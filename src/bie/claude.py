@@ -18,7 +18,7 @@ from typing import Any, TypeVar
 import anthropic
 from pydantic import BaseModel, ValidationError
 
-from bie import fixtures
+from bie import fixtures, tracing
 from bie.budget import record_spend
 from bie.config import Settings
 from bie.errors import BieError, InvalidModelOutput, RateLimited, UpstreamError, UpstreamTimeout
@@ -168,6 +168,46 @@ def build_system(prompt: str, instruction: str | None = None) -> list[dict]:
     return blocks
 
 
+def _trace_input(system: list[dict], messages: list[dict]) -> list[dict]:
+    """What the model saw, as role-labelled messages: the prompt and instruction, then the turns."""
+    text = "\n\n".join(b["text"] for b in system)
+    return [{"role": "system", "content": text}, *messages]
+
+
+def _trace_output(message: Any) -> dict:
+    """The reply as an assistant message, thinking included."""
+    content: list[dict] = []
+    for block in getattr(message, "content", []):
+        kind = getattr(block, "type", "")
+        if kind == "thinking" and getattr(block, "thinking", None):
+            content.append({"type": "thinking", "thinking": block.thinking})
+        elif kind == "text":
+            content.append({"type": "text", "text": block.text})
+    return {"role": "assistant", "content": content}
+
+
+def _record_searches(message: Any) -> None:
+    """Each server-side web search as a tool observation: the query, then what came back."""
+    blocks = getattr(message, "content", [])
+    results = {
+        getattr(b, "tool_use_id", None): getattr(b, "content", None)
+        for b in blocks
+        if getattr(b, "type", "") == "web_search_tool_result"
+    }
+    for block in blocks:
+        if getattr(block, "type", "") != "server_tool_use":
+            continue
+        content = results.get(getattr(block, "id", None))
+        if isinstance(content, list):
+            output: Any = [
+                {"url": getattr(r, "url", ""), "title": getattr(r, "title", "") or ""}
+                for r in content
+            ]
+        else:
+            output = {"error": getattr(content, "error_code", "no result")}
+        tracing.record_tool("search-web", input=getattr(block, "input", None), output=output)
+
+
 def complete(
     client: Any,
     *,
@@ -178,8 +218,14 @@ def complete(
     settings: Settings,
     research: bool = False,
     instruction: str | None = None,
+    name: str = "generate-reply",
+    prompt: Any = None,
 ) -> ModelReply:
-    """One round trip: stream, finalise, validate, and report what it cost."""
+    """One round trip: stream, finalise, validate, and report what it cost.
+
+    `name` names the generation in the trace; `prompt` is the Langfuse prompt the system
+    text came from, so the generation links to the version that produced it.
+    """
     kwargs: dict[str, Any] = {
         "model": settings.model,
         "max_tokens": settings.max_tokens,
@@ -193,12 +239,38 @@ def complete(
         kwargs["tools"] = research_tools(settings)
 
     started = time.monotonic()
-    replay = fixtures.replay_path()
-    if replay is not None:
-        # No call, no charge: the reply comes off disk exactly as it arrived.
-        message: Any = fixtures.load(replay)
-        return _finish(message, schema, research, started, recorded=False)
+    message: Any = None
+    try:
+        with tracing.generation(
+            name,
+            model=settings.model,
+            input=_trace_input(kwargs["system"], messages),
+            model_parameters={
+                "effort": effort,
+                "max_tokens": settings.max_tokens,
+                "max_searches": settings.max_searches if research else 0,
+                "provider": settings.provider,
+            },
+            prompt=prompt,
+        ) as observation:
+            replay = fixtures.replay_path()
+            if replay is not None:
+                # No call, no charge: the reply comes off disk exactly as it arrived.
+                message = fixtures.load(replay)
+                return _finish(message, schema, research, started, observation, recorded=False)
+            try:
+                message = _request(client, kwargs)
+            except BieError as exc:
+                observation.update(level="ERROR", status_message=f"{exc.code}: {exc.detail}")
+                raise
+            return _finish(message, schema, research, started, observation)
+    finally:
+        # Siblings of the generation, not its children: the trace reads call, then searches.
+        if message is not None and research:
+            _record_searches(message)
 
+
+def _request(client: Any, kwargs: dict[str, Any]) -> Any:
     try:
         with client.messages.stream(**kwargs) as stream:
             message = stream.get_final_message()
@@ -217,11 +289,17 @@ def complete(
 
     if fixtures.recording_enabled():
         fixtures.record(message, label="reply")
-    return _finish(message, schema, research, started)
+    return message
 
 
 def _finish(
-    message: Any, schema: type[T], research: bool, started: float, *, recorded: bool = True
+    message: Any,
+    schema: type[T],
+    research: bool,
+    started: float,
+    observation: Any,
+    *,
+    recorded: bool = True,
 ) -> ModelReply:
     """Account for the call before validating it.
 
@@ -234,10 +312,27 @@ def _finish(
     usage.latency_ms = int((time.monotonic() - started) * 1000)
     if recorded:
         record_spend(usage.cost_usd)
+    observation.update(
+        model=usage.model,
+        output=_trace_output(message),
+        usage_details={
+            "input": usage.input_tokens,
+            "output": usage.output_tokens,
+            "cache_read_input_tokens": usage.cache_read_tokens,
+            "cache_creation_input_tokens": usage.cache_write_tokens,
+        },
+        cost_details={"total": usage.cost_usd},
+        metadata={
+            "web_searches": usage.web_searches,
+            "research_status": status if research else "unavailable",
+            "stop_reason": getattr(message, "stop_reason", None),
+        },
+    )
     try:
         parsed = _parse(message, schema)
     except InvalidModelOutput as exc:
         exc.usage = usage  # the caller can still report what the failure cost
+        observation.update(level="ERROR", status_message=f"{exc.code}: {exc.detail}")
         raise
     return ModelReply(
         parsed=parsed,

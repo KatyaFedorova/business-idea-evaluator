@@ -2,7 +2,8 @@
 Sync Impact Report
 Version change: none (unversioned template) → 1.0.0 → 1.0.1 (PATCH: named the cost
   ceilings) → 1.1.0 (MINOR: eval runs require explicit per-run permission) → 1.1.1
-  (PATCH: daily ceiling named at $2.00, cost need not be shown in the interface)
+  (PATCH: daily ceiling named at $2.00, cost need not be shown in the interface) → 1.2.0
+  (MINOR: Langfuse admitted as the one observability and prompt-management service)
 Modified principles:
   [PRINCIPLE_1_NAME] → I. Test-First (NON-NEGOTIABLE)
   [PRINCIPLE_2_NAME] → II. Schema-Validated Model Output
@@ -94,6 +95,14 @@ architectural component REQUIRES amending this constitution first. New runtime
 dependencies MUST be justified in the feature's plan; a dependency that replaces fewer
 than roughly fifty lines of straightforward code SHOULD be written instead of added.
 
+Langfuse is the one admitted exception: it traces model calls, holds the prompts, and
+hosts eval datasets and experiment results. It MUST stay optional. With no Langfuse keys
+in the environment the application, the tests and the eval suite MUST behave exactly as
+before, using the prompt files in `src/bie/prompts/` as the fallback, and `pytest` MUST
+never send anything to Langfuse. A prompt version reaches founders only by moving its
+`production` label, and that label MUST only move to a version that has passed the eval
+suite under the `staging` label.
+
 Rationale: the value of this project is the prompt and the eval pipeline, not the
 infrastructure around them. Every component added is a component that has to be
 maintained, tested, and understood before anyone can change a prompt.
@@ -152,4 +161,4 @@ Complexity that appears to violate Principle IV MUST be justified in the feature
 or removed. Unresolved `TODO(...)` markers in this document are open governance debt and
 SHOULD be closed before the feature that depends on them is planned.
 
-**Version**: 1.1.1 | **Ratified**: 2026-09-21 | **Last Amended**: 2026-09-22
+**Version**: 1.2.0 | **Ratified**: 2026-09-21 | **Last Amended**: 2026-12-10

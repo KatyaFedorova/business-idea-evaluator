@@ -69,6 +69,7 @@ export function lastReport(session) {
 export function verdictPayload(session, answers) {
   return {
     idea: session.idea,
+    session_id: session.id,
     rounds: session.rounds.map((r) => ({
       index: r.index,
       kind: r.kind,

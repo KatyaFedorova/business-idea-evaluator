@@ -6,6 +6,7 @@ Exit codes: 2 idea too short, 3 budget refusal, 4 invalid model output, 5 upstre
 from __future__ import annotations
 
 import json
+import uuid
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
@@ -13,6 +14,7 @@ from typing import Any
 import typer
 from rich.console import Console
 
+from bie import prompts, tracing
 from bie.claude import build_client
 from bie.config import Settings
 from bie.errors import BieError, BudgetExceeded, IdeaTooShort, InvalidModelOutput
@@ -29,6 +31,18 @@ app = typer.Typer(
 )
 eval_app = typer.Typer(help="Run the graded eval suite.", no_args_is_help=True)
 app.add_typer(eval_app, name="eval")
+prompts_app = typer.Typer(help="Sync the prompts with Langfuse.", no_args_is_help=True)
+app.add_typer(prompts_app, name="prompts")
+
+
+@app.callback()
+def _main(ctx: typer.Context) -> None:
+    # A CLI process exits right after its command: send the traces before it does.
+    ctx.call_on_close(tracing.flush)
+
+
+def _session_id() -> str:
+    return f"cli_{uuid.uuid4().hex[:12]}"
 
 MODEL_OPT = typer.Option(None, "--model", help="Override the model for this run.")
 EFFORT_OPT = typer.Option(None, "--effort", help="Override reasoning effort for this run.")
@@ -157,10 +171,15 @@ def ask(
 ) -> None:
     """Round one: get the questions."""
     settings = _settings(model, effort, prompt_version)
+    session_id = _session_id()
     try:
         attachments = _attachments(file)
         round_ = ask_questions(
-            idea, attachments=attachments, settings=settings, client=build_client()
+            idea,
+            attachments=attachments,
+            settings=settings,
+            client=build_client(),
+            session_id=session_id,
         )
     except BieError as exc:
         _fail(exc)
@@ -169,6 +188,7 @@ def ask(
             Path(session),
             {
                 "idea": idea,
+                "session_id": session_id,
                 "prompt_version": settings.prompt_version,
                 "rounds": [json.loads(round_.model_dump_json())],
                 "attachments": [json.loads(a.model_dump_json()) for a in attachments],
@@ -207,6 +227,7 @@ def verdict(
             settings=settings,
             client=build_client(),
             spent=saved.get("total_cost_usd", 0.0),
+            session_id=saved.get("session_id"),
         )
     except BieError as exc:
         _fail(exc)
@@ -234,8 +255,11 @@ def evaluate_cmd(
             "questions.[/red]"
         )
         raise typer.Exit(2)
+    session_id = _session_id()
     try:
-        first = ask_questions(idea, settings=settings, client=build_client())
+        first = ask_questions(
+            idea, settings=settings, client=build_client(), session_id=session_id
+        )
         second = evaluate(
             idea,
             rounds=[first],
@@ -243,6 +267,7 @@ def evaluate_cmd(
             settings=settings,
             client=build_client(),
             spent=first.cost_usd,
+            session_id=session_id,
         )
     except BieError as exc:
         _fail(exc)
@@ -279,17 +304,26 @@ def eval_run(
     save_baseline: bool = typer.Option(
         False, "--save-baseline", help="Save this run as the baseline later runs are compared to."
     ),
+    langfuse: bool = typer.Option(
+        False,
+        "--langfuse",
+        help="Run as a Langfuse experiment on the bie-eval-cases dataset. Caches nothing.",
+    ),
+    run_name: str = typer.Option(None, "--run-name", help="Name the Langfuse experiment run."),
     as_json: bool = JSON_OPT,
 ) -> None:
     """Run the graded eval suite and report the pass rate, quality score and cost.
 
     Cases that passed and have not changed since are skipped; use --fresh to rerun them.
+    Prompts are the staging versions: prove a version here before moving production to it.
     """
-    import sys
+    _evals_on_path()
+    if langfuse:
+        from evals import experiment
 
-    # evals/ sits beside src/, outside the installed package: put the repo root on the
-    # path so `bie eval run` works from the console script, not only from `python -m`.
-    sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        raise typer.Exit(
+            experiment.main(production=production, use_rubric=rubric, only=case, run_name=run_name)
+        )
     from evals.run import main
 
     raise typer.Exit(
@@ -303,6 +337,62 @@ def eval_run(
             save_baseline=save_baseline,
         )
     )
+
+
+def _evals_on_path() -> None:
+    import sys
+
+    # evals/ sits beside src/, outside the installed package: put the repo root on the
+    # path so `bie eval run` works from the console script, not only from `python -m`.
+    root = str(Path(__file__).resolve().parents[2])
+    if root not in sys.path:
+        sys.path.insert(0, root)
+
+
+@prompts_app.command("push")
+def prompts_push(
+    label: str = typer.Option(None, "--label", help="Label new versions (default: staging)."),
+) -> None:
+    """Upload edited prompt files as new Langfuse versions. Never moves production."""
+    settings = Settings()
+    try:
+        pushed = prompts.push(settings, label=label)
+    except prompts.LangfuseNotConfigured as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    if not pushed:
+        console.print("Nothing changed; no new versions.")
+    for name, labels in pushed.items():
+        console.print(f"{name}: new version labelled {', '.join(labels)}")
+
+
+@prompts_app.command("pull")
+def prompts_pull() -> None:
+    """Write the production versions into src/bie/prompts, the offline fallback."""
+    try:
+        changed = prompts.pull(Settings())
+    except prompts.LangfuseNotConfigured as exc:
+        err_console.print(f"[red]{exc}[/red]")
+        raise typer.Exit(1) from None
+    if not changed:
+        console.print("The fallback files already match production.")
+    for name in changed:
+        console.print(f"{name}: fallback file updated from production")
+
+
+@eval_app.command("sync")
+def eval_sync() -> None:
+    """Upsert evals/cases/*.yaml into the Langfuse dataset. Free: runs nothing."""
+    _evals_on_path()
+    from evals import experiment, run
+
+    langfuse = tracing.client()
+    if langfuse is None:
+        err_console.print("[red]Set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY first.[/red]")
+        raise typer.Exit(1)
+    cases = run.load_cases(run.CASES_DIR)
+    experiment.sync_dataset(langfuse, cases)
+    console.print(f"{len(cases)} cases synced to the dataset {experiment.DATASET}.")
 
 
 # `evaluate` is the command name; the function is suffixed to avoid shadowing the import.

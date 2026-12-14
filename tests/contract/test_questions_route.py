@@ -70,3 +70,13 @@ def test_upstream_failure_is_502():
 def test_malformed_requests_are_rejected(fake_anthropic, valid_question_set, payload):
     fake = fake_anthropic(json.dumps(valid_question_set))
     assert client_for(fake).post("/api/questions", json=payload).status_code == 422
+
+
+def test_rounds_are_traced_in_the_browser_session_and_flushed(
+    fake_langfuse, fake_anthropic, valid_question_set
+):
+    fake = fake_anthropic(json.dumps(valid_question_set))
+    response = client_for(fake).post("/api/questions", json={"idea": IDEA, "session_id": "s_1"})
+    assert response.status_code == 200
+    assert fake_langfuse.propagated[0]["session_id"] == "s_1"
+    assert fake_langfuse.flushed >= 1

@@ -41,6 +41,14 @@ class TextBlock:
 
 
 @dataclass
+class ThinkingBlock:
+    """gpt-oss reasons before it answers; kept so the trace shows why it answered."""
+
+    thinking: str
+    type: str = "thinking"
+
+
+@dataclass
 class GroqUsage:
     input_tokens: int = 0
     output_tokens: int = 0
@@ -50,7 +58,7 @@ class GroqUsage:
 class GroqMessage:
     """Shaped like an Anthropic Message: content blocks, usage, model."""
 
-    content: list[TextBlock]
+    content: list[TextBlock | ThinkingBlock]
     usage: GroqUsage = field(default_factory=GroqUsage)
     model: str = ""
     stop_reason: str = "end_turn"
@@ -176,12 +184,14 @@ class _Messages:
         chat = to_chat_messages(system, messages, output_format)
         usage = GroqUsage()
         text = ""
+        reasoning = ""
         for attempt in range(2):
             reply = self._call(model, chat, max_tokens, json_mode=output_format is not None)
             raw_usage = reply.get("usage") or {}
             usage.input_tokens += raw_usage.get("prompt_tokens", 0)
             usage.output_tokens += raw_usage.get("completion_tokens", 0)
             text = reply["choices"][0]["message"].get("content") or ""
+            reasoning = reply["choices"][0]["message"].get("reasoning") or ""
             if output_format is None:
                 break
             try:
@@ -198,7 +208,10 @@ class _Messages:
                         f"with the corrected JSON object only:\n{str(exc)[:1500]}",
                     },
                 ]
-        return _Done(GroqMessage(content=[TextBlock(text=text)], usage=usage, model=model))
+        content: list[TextBlock | ThinkingBlock] = [TextBlock(text=text)]
+        if reasoning:
+            content.insert(0, ThinkingBlock(thinking=reasoning))
+        return _Done(GroqMessage(content=content, usage=usage, model=model))
 
     def count_tokens(self, *, system: Any, messages: list[dict], **_ignored: Any) -> Any:
         """No counting endpoint; four characters a token is close enough for a free model."""

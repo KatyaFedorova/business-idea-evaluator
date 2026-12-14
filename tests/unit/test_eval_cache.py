@@ -179,3 +179,17 @@ def test_baseline_catches_a_newly_failing_case_and_a_big_drop(tmp_path):
 
     steady = {**before, "cases": [{**c, "score": c["score"] - 5} for c in before["cases"]]}
     assert not baseline.compare(steady, saved, settings).regressions  # noise, not change
+
+
+def test_evals_run_the_staging_prompts_even_for_the_production_gate():
+    assert run.eval_settings().prompt_label == "staging"
+    assert run.eval_settings(production=True).prompt_label == "staging"
+
+
+def test_a_new_prompt_version_invalidates_cached_results(fake_langfuse, case_file):
+    settings = run.eval_settings()
+    case_before = cache.case_key(case_file, [], settings, rubric=True)
+    round_before = cache.round_one_key("idea", settings)
+    fake_langfuse.prompts["evaluator/system"] = "version 8 of the prompt"
+    assert cache.case_key(case_file, [], settings, rubric=True) != case_before
+    assert cache.round_one_key("idea", settings) != round_before

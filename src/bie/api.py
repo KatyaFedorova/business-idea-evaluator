@@ -12,7 +12,7 @@ from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
-from bie import budget
+from bie import budget, tracing
 from bie.attachments import delete_files, prepare_uploads
 from bie.claude import build_client
 from bie.config import ALLOWED_MEDIA_TYPES, Settings
@@ -27,6 +27,7 @@ logger = logging.getLogger("bie")
 
 class QuestionsRequest(BaseModel):
     idea: str
+    session_id: str | None = Field(default=None, max_length=64)
     attachments: list[Attachment] = Field(default_factory=list)
 
 
@@ -40,6 +41,7 @@ class VerdictRequest(BaseModel):
     answers: list[FounderMessage] = Field(default_factory=list)
     attachments: list[Attachment] = Field(default_factory=list)
     spent: float = 0.0
+    session_id: str | None = Field(default=None, max_length=64)
 
 
 def create_app(
@@ -50,6 +52,15 @@ def create_app(
 ) -> FastAPI:
     settings = settings or Settings()
     app = FastAPI(title="Business Idea Evaluator", version="0.1.0")
+
+    @app.middleware("http")
+    async def _flush_traces(request: Request, call_next: Callable) -> Response:
+        # A serverless instance can be frozen as soon as the response is sent, taking the
+        # tracer's background queue with it, so each request sends its own trace.
+        try:
+            return await call_next(request)
+        finally:
+            tracing.flush()
 
     @app.exception_handler(BieError)
     async def _bie_error(request: Request, exc: BieError) -> JSONResponse:
@@ -97,6 +108,7 @@ def create_app(
             attachments=request.attachments,
             settings=Settings(),
             client=client_factory(),
+            session_id=request.session_id,
         )
         return {
             "kind": "questions",
@@ -116,6 +128,7 @@ def create_app(
             settings=Settings(),
             client=client_factory(),
             spent=request.spent,
+            session_id=request.session_id,
         )
         return {
             "kind": round_.kind,

@@ -92,3 +92,20 @@ def test_model_override_reaches_the_call(patched, fake_anthropic, valid_question
     fake = patched(fake_anthropic(json.dumps(valid_question_set)))
     runner.invoke(cli.app, ["ask", IDEA, "--model", "claude-sonnet-5"])
     assert fake.messages.calls[-1]["model"] == "claude-sonnet-5"
+
+
+def test_a_cli_session_is_one_langfuse_session_and_is_flushed(
+    fake_langfuse, patched, fake_anthropic, valid_question_set, valid_verdict, tmp_path
+):
+    session = tmp_path / "session.json"
+    patched(fake_anthropic(json.dumps(valid_question_set)))
+    assert runner.invoke(cli.app, ["ask", IDEA, "--session", str(session)]).exit_code == 0
+    session_id = json.loads(session.read_text())["session_id"]
+    assert session_id.startswith("cli_")
+    assert fake_langfuse.flushed >= 1
+
+    patched(
+        fake_anthropic(json.dumps({"decision": "verdict", "reask": None, "report": valid_verdict}))
+    )
+    runner.invoke(cli.app, ["verdict", "--session", str(session), "--answers", "Answers."])
+    assert [p["session_id"] for p in fake_langfuse.propagated] == [session_id, session_id]
