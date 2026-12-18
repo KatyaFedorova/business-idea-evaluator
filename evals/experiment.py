@@ -29,6 +29,8 @@ DATASET = "bie-eval-cases"
 
 # Keys of a case file that describe the behaviour expected, not the founder's input.
 _EXPECTED = ("phase", "expect_reask", "graders")
+# Keys of a case file that say where it came from and which slice it covers.
+_PROVENANCE = ("source", "session_id", "dataset_role", "answer_quality")
 
 
 def case_to_item(case: dict) -> dict:
@@ -51,6 +53,7 @@ def case_to_item(case: dict) -> dict:
             "file": f"evals/cases/{stem}.yaml",
             "max_searches": case.get("max_searches"),
             "rubric": case.get("rubric", True),
+            **{k: case[k] for k in _PROVENANCE if k in case},
         },
     }
 
@@ -146,6 +149,7 @@ def main(
             return 1
 
     client = build_client()
+    judge_client = build_client(judge=True)
     rubric = load_rubric() if use_rubric else None
 
     def task(*, item: Any, **_: Any) -> dict:
@@ -170,7 +174,7 @@ def main(
         scored = None
         if rubric is not None and case.get("rubric", True):
             judge_settings = run.case_settings(case, settings, production)
-            scored, judged = run.judge_case(case, round_, judge_settings, client, rubric)
+            scored, judged = run.judge_case(case, round_, judge_settings, judge_client, rubric)
             failures += judged
             results += [r for r in judged if r.name == "rubric"]
         return evaluations(results, scored, len(failures))

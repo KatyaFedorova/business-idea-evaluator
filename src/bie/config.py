@@ -50,6 +50,8 @@ class Settings:
     groq_model: str = field(
         default_factory=lambda: os.getenv("BIE_GROQ_MODEL", "openai/gpt-oss-120b")
     )
+    # The judge's open model when it runs on its own endpoint (BIE_JUDGE_URL).
+    judge_open_model: str = field(default_factory=lambda: os.getenv("BIE_JUDGE_OPEN_MODEL", ""))
     model: str = field(default_factory=lambda: os.getenv("BIE_MODEL", "claude-opus-5"))
     judge_model: str = field(
         default_factory=lambda: os.getenv("BIE_JUDGE_MODEL", "claude-sonnet-5")
@@ -103,8 +105,13 @@ class Settings:
             raise ValueError(f"BIE_PROVIDER must be one of {PROVIDERS}, got {self.provider!r}")
         if self.provider == "groq":
             # Claude model ids mean nothing to Groq, and Groq has no web search tool.
+            # Only Claude ids are swapped: replace() re-runs this, and an open model already
+            # chosen (the judge's, say) must survive it.
             for name in ("model", "judge_model", "eval_model"):
-                object.__setattr__(self, name, self.groq_model)
+                if getattr(self, name).startswith("claude-"):
+                    object.__setattr__(self, name, self.groq_model)
+            if self.judge_open_model:
+                object.__setattr__(self, "judge_model", self.judge_open_model)
             object.__setattr__(self, "max_searches", 0)
             object.__setattr__(self, "eval_max_searches", 0)
         for name, value in (
@@ -150,7 +157,7 @@ class Settings:
     @property
     def has_api_key(self) -> bool:
         if self.provider == "groq":
-            return bool(os.getenv("GROQ_API_KEY"))
+            return bool(os.getenv("BIE_OPEN_API_KEY") or os.getenv("GROQ_API_KEY"))
         return bool(os.getenv("ANTHROPIC_API_KEY") or os.getenv("ANTHROPIC_AUTH_TOKEN"))
 
 
