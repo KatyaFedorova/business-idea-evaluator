@@ -9,6 +9,8 @@
 ![Observability](https://img.shields.io/badge/observability-Langfuse-black)
 ![Method](https://img.shields.io/badge/method-Spec%20Kit%20%2B%20TDD-orange)
 
+**Try it live: [business-idea-evaluator-rose.vercel.app](https://business-idea-evaluator-rose.vercel.app)** · Author: [katfedorova.com](https://katfedorova.com)
+
 A founder describes a business idea. The app acts like a skeptical early-stage investor: it asks the questions whose answers would most change its verdict, sends vague answers back, researches the market, and only then decides **PROCEED**, **PROCEED ONLY AFTER TESTING X**, or **DON'T PROCEED**. The report names real competitors, ranks the ways the idea dies, calls out contradictions in the founder's own answers, and ends with a two-week validation plan with pass/fail numbers. No pep talk.
 
 The app is the visible part. The engineering underneath it is the point: **how do you know an LLM feature works, keeps working, and is worth what it costs?**
@@ -214,4 +216,4 @@ specs/       spec, plan, contracts and tasks this was built from
 
 **Katya Fedorova**: I build LLM products and the evaluation systems that prove they work.
 
-[LinkedIn](https://www.linkedin.com/in/kat-fedorova/) · [GitHub](https://github.com/KatyaFedorova) · [katyafedorova.github.io](https://katyafedorova.github.io)
+[katfedorova.com](https://katfedorova.com) · [LinkedIn](https://www.linkedin.com/in/kat-fedorova/) · [GitHub](https://github.com/KatyaFedorova)
