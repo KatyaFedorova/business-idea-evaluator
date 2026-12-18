@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (parents_coworking)
+phase: verdict
+max_searches: 0
+idea: A co-working space exclusively for parents, with on-site childcare.
+answers: 1. Freelance parents of toddlers. 2. Work at home with kids around. 3. Survey of
+  120 parents, 70% interested. 4. Looking at a venue. 5. Full time. 6. Parent groups. 7. 40
+  members.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-03af837635dc
+dataset_role: typical
+answer_quality: strong

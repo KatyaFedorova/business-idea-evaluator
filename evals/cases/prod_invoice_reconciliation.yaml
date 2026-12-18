@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (invoice_reconciliation)
+phase: verdict
+max_searches: 0
+idea: Software that automates invoice reconciliation for small accounting firms.
+answers: 1. Firms with 3-20 accountants. 2. Excel and manual matching, about 10 hours a week
+  per firm. 3. 6 interviews, 4 said they would pay $200/month. 4. CSV import works. 5. 30
+  hours a week. 6. LinkedIn outreach. 7. 10 paying firms.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-6950aa36b089
+dataset_role: typical
+answer_quality: strong

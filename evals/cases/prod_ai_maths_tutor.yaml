@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (ai_maths_tutor)
+phase: verdict
+max_searches: 0
+idea: An AI tutor that helps high-school students practise maths with step-by-step hints,
+  $9 a month.
+answers: 1. Parents of 14-17 year olds. 2. Khan Academy and private tutors. 3. None yet. 4.
+  Prototype works on algebra. 5. Full time. 6. School newsletters. 7. 500 users.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-5fc985c5dd21
+dataset_role: typical
+answer_quality: strong

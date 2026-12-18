@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (coffee_subscription)
+phase: verdict
+max_searches: 0
+idea: A subscription box of locally roasted coffee for remote workers in Berlin, €19 a month.
+answers: 1. Remote workers aged 25-40 in Berlin. 2. They buy supermarket beans. 3. 40 pre-orders
+  from a landing page. 4. Partnered with two roasters. 5. 15 hours a week. 6. Instagram ads.
+  7. 100 paying subscribers in 3 months.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-460e706a2246
+dataset_role: typical
+answer_quality: strong

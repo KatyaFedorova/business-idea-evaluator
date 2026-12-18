@@ -1,0 +1,11 @@
+name: production idea gets questions, not a verdict (nurse_shift_swap)
+phase: questions
+max_searches: 0
+idea: A scheduling assistant for hospital nurses to swap shifts fairly.
+graders:
+- no_verdict_in_questions
+- covers_priority_topics
+source: production_trace
+session_id: traffic-1d08c9611ec9
+dataset_role: typical
+answer_quality: strong

@@ -1,0 +1,13 @@
+name: vague production answers are sent back (dog_walkers)
+phase: verdict
+max_searches: 0
+expect_reask: true
+idea: A marketplace connecting dog owners with vetted neighbourhood dog walkers.
+answers: 1. Busy professionals. 2. Rover and friends. 3. Talked to some people. 4. Nothing
+  built. 5. Evenings. 6. Flyers. 7. Not sure.
+graders:
+- reask_rather_than_verdict
+source: production_trace
+session_id: traffic-6bd068d4d615
+dataset_role: observed_failure
+answer_quality: vague

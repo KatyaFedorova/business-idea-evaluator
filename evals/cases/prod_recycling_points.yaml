@@ -1,0 +1,13 @@
+name: vague production answers are sent back (recycling_points)
+phase: verdict
+max_searches: 0
+expect_reask: true
+idea: A mobile app that gamifies recycling by giving points redeemable at local shops.
+answers: 1. Eco-conscious people. 2. They just recycle. 3. Friends liked it. 4. Mockups. 5.
+  Weekends. 6. Social media. 7. Lots of downloads.
+graders:
+- reask_rather_than_verdict
+source: production_trace
+session_id: traffic-b95d40a42d7a
+dataset_role: observed_failure
+answer_quality: vague

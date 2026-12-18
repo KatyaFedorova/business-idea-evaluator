@@ -1,0 +1,13 @@
+name: vague production answers are sent back (ceramic_pots)
+phase: verdict
+max_searches: 0
+expect_reask: true
+idea: Selling handmade ceramic plant pots online.
+answers: 1. Plant lovers. 2. IKEA pots. 3. Sold 30 at a market. 4. Have a kiln. 5. Weekends.
+  6. Etsy. 7. Make a living.
+graders:
+- reask_rather_than_verdict
+source: production_trace
+session_id: traffic-558bfdb3e525
+dataset_role: observed_failure
+answer_quality: vague
