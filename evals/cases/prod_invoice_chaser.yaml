@@ -1,0 +1,11 @@
+name: production idea gets questions, not a verdict (invoice_chaser)
+phase: questions
+max_searches: 0
+idea: A service that helps freelancers chase late invoices automatically.
+graders:
+- no_verdict_in_questions
+- covers_priority_topics
+source: production_trace
+session_id: traffic-90219107693b
+dataset_role: typical
+answer_quality: strong

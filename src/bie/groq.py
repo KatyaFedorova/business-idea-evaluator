@@ -112,13 +112,27 @@ def to_chat_messages(
     return chat
 
 
+def endpoint(judge: bool = False) -> tuple[str, str | None]:
+    """Where the open model is served, and its key: Groq unless BIE_OPEN_URL says otherwise.
+
+    Any OpenAI-compatible chat endpoint works (Mistral, NVIDIA...). The judge may use its
+    own (BIE_JUDGE_URL, BIE_JUDGE_API_KEY) so it does not share the evaluator's limits.
+    """
+    url = os.getenv("BIE_OPEN_URL") or GROQ_URL
+    key = os.getenv("BIE_OPEN_API_KEY") or os.getenv("GROQ_API_KEY")
+    if judge and os.getenv("BIE_JUDGE_URL"):
+        url, key = os.environ["BIE_JUDGE_URL"], os.getenv("BIE_JUDGE_API_KEY") or key
+    return url, key
+
+
 class _Messages:
-    def __init__(self, api_key: str) -> None:
+    def __init__(self, api_key: str, url: str = GROQ_URL) -> None:
         self._api_key = api_key
+        self._url = url
 
     def _post(self, body: dict) -> dict:
         request = urllib.request.Request(
-            GROQ_URL,
+            self._url,
             data=json.dumps(body).encode(),
             headers={
                 "Authorization": f"Bearer {self._api_key}",
@@ -164,7 +178,8 @@ class _Messages:
         body: dict[str, Any] = {
             "model": model,
             "messages": chat,
-            "max_completion_tokens": max_tokens,
+            # Groq's name for it; Mistral and NVIDIA only know the older max_tokens.
+            ("max_completion_tokens" if self._url == GROQ_URL else "max_tokens"): max_tokens,
             "temperature": 0.2,
         }
         if json_mode:
@@ -228,9 +243,10 @@ class _Files:
 
 
 class GroqClient:
-    def __init__(self, api_key: str | None = None) -> None:
-        key = api_key or os.getenv("GROQ_API_KEY")
+    def __init__(self, api_key: str | None = None, *, judge: bool = False) -> None:
+        url, key = endpoint(judge)
+        key = api_key or key
         if not key:
             raise BieError("No GROQ_API_KEY is set, so the evaluator cannot run.")
-        self.messages = _Messages(key)
+        self.messages = _Messages(key, url)
         self.files = _Files()

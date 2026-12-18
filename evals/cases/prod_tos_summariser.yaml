@@ -1,0 +1,15 @@
+name: typical production idea gets a well-formed verdict (tos_summariser)
+phase: verdict
+max_searches: 0
+idea: A browser extension that summarises long legal terms of service in plain language.
+answers: 1. Privacy-conscious consumers. 2. They don't read ToS. 3. 2,000 installs of a free
+  beta. 4. Works on top 500 sites. 5. 10 hours a week. 6. Product Hunt. 7. 5% convert to $3/month.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-a2834ba283ac
+dataset_role: typical
+answer_quality: strong

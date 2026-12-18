@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (churn_prediction)
+phase: verdict
+max_searches: 0
+idea: A B2B tool that predicts which SaaS customers will churn using product usage data.
+answers: 1. Customer success teams at SaaS companies with 1k+ customers. 2. Gainsight, spreadsheets.
+  3. One design partner. 4. Model trained on their data. 5. Full time. 6. Founder network.
+  7. 3 paid pilots.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-c86484bfe8b5
+dataset_role: typical
+answer_quality: strong

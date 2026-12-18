@@ -20,6 +20,10 @@ from bie.schemas import QuestionSet
 def groq_provider(monkeypatch):
     monkeypatch.setenv("BIE_PROVIDER", "groq")
     monkeypatch.setenv("GROQ_API_KEY", "gsk_test")
+    # A developer's .env may point the open model or the judge elsewhere.
+    for name in ("BIE_OPEN_URL", "BIE_OPEN_API_KEY", "BIE_JUDGE_URL", "BIE_JUDGE_API_KEY",
+                 "BIE_JUDGE_OPEN_MODEL", "BIE_GROQ_MODEL"):
+        monkeypatch.delenv(name, raising=False)
 
 
 def chat_reply(text: str, prompt_tokens: int = 100, completion_tokens: int = 50) -> dict:
@@ -173,3 +177,49 @@ def test_reasoning_comes_back_as_a_thinking_block(posted, valid_question_set):
     assert message.content[0].type == "thinking"
     assert message.content[0].thinking == "Who pays first?"
     assert message.content[-1].type == "text"
+
+
+def test_groq_is_the_default_endpoint(monkeypatch):
+    for name in ("BIE_OPEN_URL", "BIE_OPEN_API_KEY", "BIE_JUDGE_URL", "BIE_JUDGE_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    assert groq.endpoint() == (groq.GROQ_URL, "gsk_test")
+    assert groq.endpoint(judge=True) == (groq.GROQ_URL, "gsk_test")
+
+
+def test_evaluator_and_judge_can_sit_on_different_endpoints(monkeypatch):
+    monkeypatch.setenv("BIE_OPEN_URL", "https://api.mistral.ai/v1/chat/completions")
+    monkeypatch.setenv("BIE_OPEN_API_KEY", "mistral_key")
+    monkeypatch.setenv("BIE_JUDGE_URL", "https://integrate.api.nvidia.com/v1/chat/completions")
+    monkeypatch.setenv("BIE_JUDGE_API_KEY", "nvidia_key")
+    monkeypatch.setenv("BIE_GROQ_MODEL", "mistral-large-latest")
+    monkeypatch.setenv("BIE_JUDGE_OPEN_MODEL", "qwen/qwen3-235b")
+    assert groq.endpoint() == ("https://api.mistral.ai/v1/chat/completions", "mistral_key")
+    assert groq.endpoint(judge=True)[1] == "nvidia_key"
+    settings = Settings()
+    assert settings.model == "mistral-large-latest"
+    assert settings.judge_model == "qwen/qwen3-235b"
+
+
+def test_other_endpoints_get_max_tokens(monkeypatch):
+    bodies = []
+    monkeypatch.setattr(groq._Messages, "_post", lambda self, body: bodies.append(body) or {})
+    groq._Messages("k", "https://api.mistral.ai/v1/chat/completions")._call("m", [], 100, False)
+    groq._Messages("k")._call("m", [], 100, False)
+    assert bodies[0]["max_tokens"] == 100 and "max_completion_tokens" not in bodies[0]
+    assert bodies[1]["max_completion_tokens"] == 100
+
+
+def test_judge_reuses_the_evaluator_key_when_it_has_none(monkeypatch):
+    monkeypatch.delenv("BIE_JUDGE_API_KEY", raising=False)
+    monkeypatch.delenv("BIE_OPEN_API_KEY", raising=False)
+    monkeypatch.setenv("BIE_JUDGE_URL", groq.GROQ_URL)
+    assert groq.endpoint(judge=True) == (groq.GROQ_URL, "gsk_test")
+
+
+def test_the_judge_model_survives_replace(monkeypatch):
+    # score_round builds the judge's settings with replace(model=judge_model).
+    from dataclasses import replace
+
+    monkeypatch.setenv("BIE_JUDGE_OPEN_MODEL", "openai/gpt-oss-20b")
+    settings = Settings()
+    assert replace(settings, model=settings.judge_model).model == "openai/gpt-oss-20b"

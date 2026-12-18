@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (retired_engineers)
+phase: verdict
+max_searches: 0
+idea: An app that matches retired engineers with startups needing part-time technical advice.
+answers: 1. Pre-seed hardware startups. 2. Ask friends or hire consultants at $200/hr. 3.
+  12 retirees signed up, 3 startups interested. 4. Airtable + forms. 5. 20 hours a week. 6.
+  Accelerators. 7. 20 paid matches.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-54c477d1ae15
+dataset_role: typical
+answer_quality: strong

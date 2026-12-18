@@ -1,0 +1,11 @@
+name: production idea gets questions, not a verdict (surplus_food)
+phase: questions
+max_searches: 0
+idea: A platform for restaurants to sell surplus food at a discount at closing time.
+graders:
+- no_verdict_in_questions
+- covers_priority_topics
+source: production_trace
+session_id: traffic-1c58d86790a0
+dataset_role: typical
+answer_quality: strong

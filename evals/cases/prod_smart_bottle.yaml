@@ -1,0 +1,13 @@
+name: vague production answers are sent back (smart_bottle)
+phase: verdict
+max_searches: 0
+expect_reask: true
+idea: A smart water bottle that reminds you to drink and tracks intake.
+answers: 1. Health-conscious people. 2. Regular bottles and apps. 3. None. 4. Nothing. 5.
+  Some time. 6. Amazon. 7. Thousands sold.
+graders:
+- reask_rather_than_verdict
+source: production_trace
+session_id: traffic-0f1db93327b4
+dataset_role: observed_failure
+answer_quality: vague

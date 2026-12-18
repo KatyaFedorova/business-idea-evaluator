@@ -262,6 +262,7 @@ def main(
         return 1
 
     client = build_client()
+    judge_client = build_client(judge=True)
     cases = load_cases(Path(cases_dir) if cases_dir else CASES_DIR)
     if only:
         cases = [c for c in cases if any(o in c["name"] or o in Path(c["path"]).stem for o in only)]
@@ -300,7 +301,7 @@ def main(
             round_, results, cost = None, [], 0.0
             failures = [graders.GradeResult("run", False, detail)]
         if round_ is not None and rubric is not None and case.get("rubric", True):
-            scored, judged = judge_case(case, round_, run_settings, client, rubric)
+            scored, judged = judge_case(case, round_, run_settings, judge_client, rubric)
             failures += judged
         if scored is not None:
             cost += scored.cost_usd

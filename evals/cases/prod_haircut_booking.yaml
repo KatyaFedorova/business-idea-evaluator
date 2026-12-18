@@ -1,0 +1,13 @@
+name: vague production answers are sent back (haircut_booking)
+phase: verdict
+max_searches: 0
+expect_reask: true
+idea: A local app for booking last-minute haircut slots.
+answers: 1. People who need a haircut. 2. Phone the barber. 3. Not yet. 4. Not yet. 5. Not
+  sure. 6. Not sure. 7. Not sure.
+graders:
+- reask_rather_than_verdict
+source: production_trace
+session_id: traffic-e45573bc5611
+dataset_role: observed_failure
+answer_quality: vague

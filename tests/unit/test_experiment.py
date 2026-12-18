@@ -26,6 +26,14 @@ def test_case_becomes_an_item_with_a_stable_id():
     assert item["metadata"]["max_searches"] == 0
 
 
+def test_provenance_lands_in_metadata_not_input():
+    case = {**_case("attachment_grounding"), "source": "production_trace", "session_id": "s1"}
+    item = experiment.case_to_item(case)
+    assert item["metadata"]["source"] == "production_trace"
+    assert item["metadata"]["session_id"] == "s1"
+    assert "source" not in item["input"] and "source" not in item["expected_output"]
+
+
 def test_every_case_round_trips_through_an_item():
     for case in load_cases(CASES_DIR):
         item = experiment.case_to_item(case)

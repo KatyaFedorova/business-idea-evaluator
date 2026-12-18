@@ -1,0 +1,11 @@
+name: production idea gets questions, not a verdict (photo_insurance)
+phase: questions
+max_searches: 0
+idea: An insurance product for freelance photographers' equipment, monthly and cancel anytime.
+graders:
+- no_verdict_in_questions
+- covers_priority_topics
+source: production_trace
+session_id: traffic-0d099b4d92e1
+dataset_role: typical
+answer_quality: strong

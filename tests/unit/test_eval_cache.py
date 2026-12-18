@@ -111,7 +111,7 @@ def _suite(tmp_path, monkeypatch, verdict: dict) -> list[str]:
 
     monkeypatch.setenv("ANTHROPIC_API_KEY", "test")
     monkeypatch.delenv("CI", raising=False)
-    monkeypatch.setattr(run, "build_client", lambda: None)
+    monkeypatch.setattr(run, "build_client", lambda **_: None)
     monkeypatch.setattr(run, "_run_case", fake_run_case)
     return ran
 

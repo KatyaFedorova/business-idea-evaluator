@@ -1,0 +1,16 @@
+name: typical production idea gets a well-formed verdict (diabetes_meal_prep)
+phase: verdict
+max_searches: 0
+idea: A meal-prep service for people with type 2 diabetes, delivered weekly.
+answers: 1. Adults 45-65 diagnosed with type 2 diabetes. 2. Cook themselves or use generic
+  meal kits. 3. A dietitian partner reviewed menus; 25 waitlist signups. 4. Kitchen rented
+  two days a week. 5. Full time. 6. Clinics and pharmacies. 7. 60 weekly orders.
+graders:
+- report_structure
+- within_word_limit
+- guesses_are_labelled
+- names_prior_art
+source: production_trace
+session_id: traffic-74e73ed3cf61
+dataset_role: typical
+answer_quality: strong
