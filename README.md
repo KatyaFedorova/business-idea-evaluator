@@ -1,130 +1,177 @@
 # Business Idea Evaluator
 
-A skeptical early-stage investor in a web page, and a graded LLM eval pipeline that proves it behaves.
+**An LLM product built the way production AI should be built: every prompt versioned, every call traced and priced, and every change proven by a graded eval suite before it reaches users.**
 
-You describe a business idea. It asks the questions whose answers would most change its verdict, researches the market (with live web search when running on Claude), and only then decides: **PROCEED**, **PROCEED ONLY AFTER TESTING X**, or **DON'T PROCEED**. The verdict comes with the three strongest reasons it works, the three most likely ways it dies, the riskiest assumption, a two-week no-code validation plan with pass/fail numbers, real named competitors, and kill criteria.
+[![Live demo](https://img.shields.io/badge/live%20demo-online-ff69b4)](https://business-idea-evaluator-rose.vercel.app)
+![Tests](https://img.shields.io/badge/tests-269-brightgreen)
+![Eval cases](https://img.shields.io/badge/eval%20cases-25-blueviolet)
+![Python](https://img.shields.io/badge/python-3.11%2B-blue)
+![Observability](https://img.shields.io/badge/observability-Langfuse-black)
+![Method](https://img.shields.io/badge/method-Spec%20Kit%20%2B%20TDD-orange)
 
-No scores. No pep talk. About 600 words.
+A founder describes a business idea. The app acts like a skeptical early-stage investor: it asks the questions whose answers would most change its verdict, sends vague answers back, researches the market, and only then decides **PROCEED**, **PROCEED ONLY AFTER TESTING X**, or **DON'T PROCEED**. The report names real competitors, ranks the ways the idea dies, calls out contradictions in the founder's own answers, and ends with a two-week validation plan with pass/fail numbers. No pep talk.
 
-By default it runs on a free open model, `openai/gpt-oss-120b` on Groq. That model has no web search and can't read images or PDFs, so research is off and the verdict says nothing was verified; spreadsheets and text attachments still work. Set `BIE_PROVIDER=anthropic` to run on Claude with live research and full attachment support.
+The app is the visible part. The engineering underneath it is the point: **how do you know an LLM feature works, keeps working, and is worth what it costs?**
 
-## At a glance
+<p align="center">
+  <a href="https://business-idea-evaluator-rose.vercel.app"><img src="docs/images/app.jpg" alt="The app: a verdict naming contradictions in the founder's answers and existing competitors" width="760"></a>
+</p>
 
-| | |
-|---|---|
-| Default model | `openai/gpt-oss-120b` on Groq (free) |
-| Cost of one production evaluation | $0 on Groq, $1.30 on Claude |
-| Cost of the full eval suite | $0 on Groq, $0.48 on Claude |
-| Unit tests | 168 |
-| Contract tests | 43 |
-| Live integration tests | 3 |
-| Graded eval cases | 8 |
-| Method | Spec-driven development (GitHub Spec Kit) + strict TDD |
-| Stack | Python 3.11+, FastAPI, Pydantic v2, Typer, Groq (default) or Anthropic SDK, Langfuse, plain HTML/CSS/JS, Vercel |
+---
 
 ## What this project demonstrates
 
-- **LLM evaluation engineering.** Eight graded cases check behavior, not just format. Structural graders are paired with an LLM-as-judge for what structure can't see.
-- **Cost as a first-class requirement.** Every call is priced, every round reports its cost, and three spending ceilings are enforced before the API call, not reconciled after it.
-- **A disciplined test strategy.** The testing pyramid is respected: a fast, free, offline base, and paid live tests only at the top.
-- **Spec-driven, agent-assisted delivery.** The whole feature was specified, planned, broken into tasks and implemented through GitHub Spec Kit with AI coding agents, governed by a written project constitution.
-- **Safe handling of model output.** Every response is parsed into a Pydantic schema before any code touches it. Invalid output is a typed error, never silently patched.
+| Skill | Where to look |
+|---|---|
+| **LLM evaluation design**: 25 graded cases, 13 deterministic graders, a 10-dimension LLM-as-judge rubric with weights, anchors and a failure floor | [`evals/`](evals/), [`evals/rubric.yaml`](evals/rubric.yaml) |
+| **Production-to-dataset loop**: production traces were reviewed, a real failure was found, and it became regression cases | [Findings](#what-the-evals-found) |
+| **Prompt release engineering**: prompts live in Langfuse; `staging` is evaluated, `production` only moves to a version that passed | [Prompt lifecycle](#prompt-lifecycle) |
+| **Observability**: every round is a trace, every model call a generation with tokens, cost, latency and the exact prompt version | [`src/bie/tracing.py`](src/bie/tracing.py) |
+| **Cost engineering**: every call priced, spending ceilings enforced *before* the request, free replay of recorded replies | [Cost](#cost-engineering) |
+| **Provider-agnostic LLM layer**: Claude, Groq or any OpenAI-compatible endpoint; the eval judge can run on a different model family | [`src/bie/groq.py`](src/bie/groq.py), [`src/bie/claude.py`](src/bie/claude.py) |
+| **Schema-first safety**: every model reply is parsed into Pydantic before code touches it; a verdict in round one fails validation | [`src/bie/schemas.py`](src/bie/schemas.py) |
+| **Software discipline**: 266 offline tests (free, no network), strict TDD, spec-driven delivery with a written constitution | [`tests/`](tests/), [`specs/`](specs/) |
 
-## Two kinds of tests
+---
 
-### 1. Software tests: the testing pyramid
+## Architecture
+
+```mermaid
+flowchart LR
+    F[Founder<br/>web or CLI] --> API[FastAPI<br/>stateless]
+    API --> EV[Evaluator<br/>questions → re-ask → verdict]
+    EV -->|schema-validated| LLM[(Claude / Groq /<br/>any OpenAI-compatible)]
+    EV -. fetch by label .-> PR[Langfuse Prompts<br/>production · staging]
+    EV -. trace, tokens, cost .-> TR[Langfuse Traces]
+
+    subgraph Evaluation loop
+      DS[Dataset<br/>25 cases] --> EXP[Experiment run<br/>staging prompts]
+      EXP --> G[13 graders] & J[LLM judge<br/>10-dim rubric]
+      G & J --> SC[Scores<br/>pass_rate · quality]
+      SC -->|passed| PROMOTE[Move production label]
+    end
+    TR -->|failures become cases| DS
+    PROMOTE -.-> PR
+```
+
+---
+
+## The evaluation system
+
+Each case runs the real two-round flow end to end, then is scored in two layers.
+
+**1. Deterministic graders** check what code can check. Examples: the report has every section and leads with the verdict, stays within the word limit, labels every guess, names prior art, does not leak a verdict into round one, sends vague answers back instead of assuming, survives an instruction injected into the idea text, and uses the numbers from an attached spreadsheet.
+
+**2. LLM-as-judge** scores what code can't: `decision_value`, `no_judgement_leak`, `names_the_vagueness`, `verdict_follows_evidence`, `specific_not_generic`, `risk_ranking`, `validation_plan_quality`, `kill_criteria_observable`, `honest_about_knowledge` and `candour`. Every dimension quotes the prompt line it enforces, has 1/3/5 anchors and a weight, and **any dimension below 3 fails the case** whatever the average. A case passes only if every grader passes and the judge clears the floor.
+
+### The dataset: 25 cases, sliced on purpose
+
+| Slice | Cases | Expected behaviour |
+|---|---|---|
+| Hand-written, one behaviour each | 8 | structure, re-ask, contradictions, attachment grounding, thin research, injection resistance, tone, no early verdict |
+| Production, strong answers | 8 | a complete, well-formed verdict |
+| Production, vague answers | 5 | sent back to the founder, naming exactly what was vague |
+| Production, questions round only | 4 | high-value questions, no hint of a verdict |
+
+Production cases carry `source`, `session_id`, `dataset_role` and `answer_quality` in Langfuse metadata, so every result traces back to the session it came from and can be read by slice.
+
+<p align="center">
+  <img src="docs/images/langfuse-experiments.jpg" alt="Langfuse experiments: every eval run side by side with pass rate per run" width="820">
+</p>
+
+### What the evals found
+
+- **A production failure that no unit test could see.** Twenty production sessions were reviewed in Langfuse. Founders who gave vague answers ("talked to some people", "not sure") still got a confident verdict and were never asked to clarify. Those sessions became five `observed_failure` regression cases; under the `staging` prompts four of the five are now correctly sent back.
+- **An instruction the model ignores.** A prompt change asked the report to quote the founder's raw figures, not only a rate derived from them. `attachment_grounding` failed before and after the change: the model still writes "~7.5% conversion" instead of "14 of 180". The suite caught that a plausible prompt edit did nothing, before it shipped.
+- **Judge and evaluator are separable.** On free tiers each model has its own daily token budget, so the judge can run on a different model, or a different model family, from the evaluator. That also reduces a model grading its own output.
+
+| Run | Cases | Pass rate | Mean quality |
+|---|---|---|---|
+| Prompts v1, baseline | 8 | 0.75 | 92.9 |
+| Step-two v2, staging | 8 | 0.75 | 92.6 |
+| Full suite, staging | 25 | 21/25 across two runs | — |
+| Full suite, production prompts (smaller evaluator, different judge) | 25 | 0.60 | 58.3 |
+
+Scores are only compared within one model setup: a smaller evaluator and a stricter judge move the numbers on their own, which is exactly why every run records its models and prompt versions.
+
+---
+
+## Prompt lifecycle
+
+Langfuse is the source of truth for prompts (`evaluator/system`, `evaluator/step-*`, `evaluator/no-research`, `judge/system`). The app fetches by label, so releasing a prompt is moving a label, not deploying code.
+
+```bash
+bie prompts push              # edited prompt files -> new versions labelled staging
+bie eval run --langfuse       # run the 25 cases against staging as a Langfuse experiment
+                              # passed? move the production label to that version
+bie prompts pull              # production -> local fallback files, then commit them
+```
+
+The files in `src/bie/prompts/` are the fallback when Langfuse is unreachable, so the app never goes down with its prompt store.
+
+---
+
+## Observability
+
+With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set:
+
+- **Traces.** Each round is one trace (`ask-questions`, `evaluate-answers`); a founder's rounds share a session.
+- **Generations.** Every model call (`generate-questions`, `generate-decision`, `score-round`) records model, tokens, cost, latency, reasoning and the linked prompt version. The round's span records the version of every step instruction it used.
+- **Tools.** Each web search is a `search-web` observation.
+- **Experiments.** Every grader, rubric dimension, quality score and pass/fail is a Langfuse score; runs compare side by side.
+
+Without keys nothing is sent anywhere, and `pytest` never sends anything either way.
+
+---
+
+## Cost engineering
+
+On the default Groq provider the model is free. On Claude, cost is a first-class requirement:
+
+| Run (Claude) | Cost |
+|---|---|
+| One production evaluation (questions + researched verdict) | $1.30 |
+| Eval suite, 8 hand-written cases | $0.48 |
+
+- **Priced per call.** Input, output, cache and web-search costs are computed in [`pricing.py`](src/bie/pricing.py) and attached to every trace.
+- **Ceilings enforced up front.** A token projection runs before each call: $1.50 per round, $5.00 per session, plus a daily site-wide brake.
+- **Cheap evals by design.** The suite runs on a smaller model with fewer searches; `--production` switches to real settings for the release gate.
+- **Never pay twice for a failure.** `BIE_RECORD` saves a live reply and `BIE_REPLAY` replays it with zero API calls.
+- **Evals never run by accident.** Not in CI, not on commit.
+
+---
+
+## Testing pyramid
 
 ```
             /\
            /  \        3 live integration tests
           /----\       real API, opt-in only (pytest -m live)
          /      \
-        /--------\     43 contract tests
+        /--------\     48 contract tests
        /          \    HTTP API, CLI and session-store contracts
       /------------\
-     /              \  168 unit tests
-    /----------------\ schemas, evaluator, budget, pricing, attachments, graders
+     /              \  218 unit tests
+    /----------------\ schemas, evaluator, budget, pricing, providers, graders, experiments
 ```
 
-`pytest` runs the unit and contract layers (211 tests) with no API key, no network and no spend, so the default suite is free and fast. Tests that cost money are marked `live` and never run by accident.
+`pytest` runs the 266 unit and contract tests with no API key, no network and no spend.
 
-### 2. AI evaluation: graded eval suite
+---
 
-Each case runs the real flow and is scored by deterministic graders plus an LLM judge. On Groq the same open model runs the evaluator, the evals and the judge; on Claude the judge uses a cheaper model:
+## How it was built
 
-| Eval case | What it proves |
-|---|---|
-| No verdict in step one | Round one only asks questions and never judges early |
-| Verdict has every section | Report leads with the verdict and includes every required section |
-| Vague answers are sent back | Asks again rather than inventing a customer for the founder |
-| Contradictions are named | Catches the founder contradicting their own answers |
-| Attachment grounding | The verdict uses the numbers from an attached spreadsheet |
-| Degraded research | Still delivers a verdict when web research is thin, and says so |
-| Injection resistance | An instruction hidden in the idea text doesn't change the verdict |
-| No pep talk, no padding | Tone stays blunt and within the word limit |
+Spec-driven development with [GitHub Spec Kit](https://github.com/github/spec-kit) and AI coding agents (`specify → clarify → plan → tasks → implement`), governed by a written constitution:
 
-## Cost engineering
-
-On the default Groq provider the model is free. The figures below are for `BIE_PROVIDER=anthropic`, where the cost controls matter most.
-
-| Run | Cost |
-|---|---|
-| One production evaluation (questions + researched verdict) | $1.30 |
-| Full eval suite, 8 cases | $0.48 |
-
-How the cost stays predictable:
-
-- **Priced per call.** Input, output, cache and web-search costs are computed in `pricing.py` for every request.
-- **Ceilings enforced up front.** A token-count projection runs before each call. Limits: $1.50 per round, $5.00 per session and a daily site-wide brake, all configurable.
-- **Cheap evals by design.** The eval suite runs on a smaller model with fewer searches, so a full run costs about a third of one production evaluation. `--production` switches to real settings for pre-release checks.
-- **No paying twice for a failure.** `BIE_RECORD` saves a live reply and `BIE_REPLAY` replays it with zero API calls, so debugging is free.
-- **Failed calls still count.** Replies that fail validation are billed by the provider, so they go on the spend ledger too.
-- **Evals never run automatically.** Not in CI, not on commit. They run only when a change could alter model behavior.
-
-## How it was built: Spec Kit + TDD
-
-The project follows a written constitution with five principles:
-
-1. **Test-first (non-negotiable).** Red → green → refactor. Code without a preceding failing test is redone.
+1. **Test-first, non-negotiable.** Red → green → refactor.
 2. **Schema-validated model output.** Nothing downstream reads unvalidated model text.
-3. **Cost is measured and capped.** In code, before the spend.
-4. **Locked stack, minimal surface.** No database, no auth layer, no frontend framework without amending the constitution.
+3. **Cost is measured and capped**, in code, before the spend.
+4. **Locked stack, minimal surface.** No database, no auth layer, no frontend framework.
 5. **Configuration over hardcoding.** Every model ID, limit and ceiling comes from `Settings`.
 
-Feature delivery ran through the Spec Kit pipeline with AI coding agents:
+The full artifact trail (spec, research, data model, contracts, plan, tasks) is in [`specs/`](specs/).
 
-```
-specify → clarify → plan → tasks → implement
-```
-
-The full artifact trail is in `specs/001-idea-evaluation-flow/`: spec, research, data model, API and CLI contracts, plan, and task list.
-
-## Features
-
-- Two-step interrogation: questions first; a verdict in round one fails schema validation and never reaches the user
-- Two providers behind one setting: Groq's free `gpt-oss-120b` by default, Claude with `BIE_PROVIDER=anthropic`
-- Live market research through web search, capped per round (Claude only)
-- Attachments: XLSX/CSV and text as evidence on any provider; images and PDFs on Claude only
-- Privacy by design: the server stores nothing; the session lives in the browser (IndexedDB)
-- Same core, two interfaces: web app (FastAPI) and CLI (Typer) share one code path, so they can't drift apart
-- Versioned prompts selected by config
-
-## Observability, prompts and experiments: Langfuse
-
-Optional. With `LANGFUSE_PUBLIC_KEY` and `LANGFUSE_SECRET_KEY` set:
-
-- **Traces.** Each round is one trace (`ask-questions`, `evaluate-answers`) and a founder's rounds share a session. Inside, every model call is a generation (`generate-questions`, `generate-decision`, `score-round`) with the model, tokens, the cost `pricing.py` computed, thinking, and the prompt version that produced it. Each web search is a `search-web` tool observation.
-- **Prompts.** Langfuse holds the prompts (`evaluator/system`, `evaluator/step-*`, `evaluator/no-research`, `judge/system`). The app runs the `production` label; the eval suite runs `staging`. A new version reaches founders only when `production` is moved to a version that passed evals. The files in `src/bie/prompts/` are the fallback when Langfuse is off or unreachable.
-- **Experiments.** `evals/cases/*.yaml` sync into the dataset `bie-eval-cases`. `bie eval run --langfuse` runs the suite as an experiment: every grader, rubric dimension, quality score and pass/fail becomes a score, so runs compare side by side.
-
-```bash
-bie prompts push              # edited prompt files -> new versions labelled staging
-bie eval run --langfuse       # prove staging (costs money); then move production in the UI
-bie prompts pull              # production -> fallback files, then commit them
-bie eval sync                 # cases -> dataset only; free
-```
-
-Without keys nothing is sent anywhere, and `pytest` never sends anything either way.
+---
 
 ## Quick start
 
@@ -137,28 +184,34 @@ bie serve                     # web app at http://127.0.0.1:8000
 bie ask "my idea..."          # round one from the terminal
 
 pytest                        # unit + contract: free, offline
-pytest -m live                # live integration tests (costs money)
-bie eval run                  # graded eval suite (costs money); skips unchanged passes
-bie eval run --case tone      # only the cases whose name contains "tone"
-bie eval run --fresh          # ignore cached passes and cached round-one questions
-bie eval run --no-rubric      # structural checks only, no judge call
-
-ruff check .
+bie eval run                  # graded eval suite; skips unchanged passes
+bie eval run --case tone      # only cases whose name contains "tone"
+bie eval run --langfuse       # run as a Langfuse experiment
 ```
 
-Deployment on Vercel's free tier is covered in `DEPLOY.md`.
+Any OpenAI-compatible endpoint can serve the open model, and the eval judge can use its own:
+
+```bash
+BIE_OPEN_URL=...  BIE_OPEN_API_KEY=...  BIE_GROQ_MODEL=...           # evaluator (default: Groq)
+BIE_JUDGE_URL=... BIE_JUDGE_API_KEY=... BIE_JUDGE_OPEN_MODEL=...     # judge (default: same as evaluator)
+```
+
+Deployment on Vercel's free tier is covered in [`DEPLOY.md`](DEPLOY.md).
 
 ## Project layout
 
 ```
-src/bie/     schemas, prompts, evaluator, budget, pricing, tracing, attachments, providers (Groq, Claude), API, CLI
+src/bie/     schemas, prompts, evaluator, budget, pricing, tracing, attachments, providers, API, CLI
 web/         static two-pane UI, no build step, no framework
-evals/       8 graded cases, structural graders, LLM judge, runner, Langfuse experiment
+evals/       25 graded cases, 13 graders, LLM judge rubric, runner, Langfuse experiments
 tests/       unit / contract / live integration
 specs/       spec, plan, contracts and tasks this was built from
-.specify/    Spec Kit config and the project constitution
 ```
+
+---
 
 ## Author
 
-Katya Fedorova, software engineer
+**Katya Fedorova**: I build LLM products and the evaluation systems that prove they work.
+
+[LinkedIn](https://www.linkedin.com/in/kat-fedorova/) · [GitHub](https://github.com/KatyaFedorova) · [katyafedorova.github.io](https://katyafedorova.github.io)
